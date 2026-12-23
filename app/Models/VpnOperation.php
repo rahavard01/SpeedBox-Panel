@@ -10,12 +10,17 @@ final class VpnOperation extends Model
 {
     protected $table = 'speedbox_vpn_operations';
 
-    protected $fillable = ['service_type', 'instance_id', 'action', 'status', 'progress', 'log'];
+    protected $fillable = ['service_type', 'instance_id', 'action', 'status', 'progress', 'log', 'transfer_context'];
 
-    public static function record(string $service, int $id, string $action): void
+    protected $casts = ['transfer_context' => 'encrypted:array'];
+
+    protected $hidden = ['transfer_context'];
+
+    public static function record(string $service, int $id, string $action, ?array $context = null): void
     {
         self::create([
             'service_type' => $service, 'instance_id' => $id, 'action' => $action,
+            ...($context ? ['transfer_context' => $context] : []),
             'status' => 'queued', 'progress' => 0, 'log' => 'عملیات در صف قرار گرفت.',
         ]);
     }
@@ -25,9 +30,15 @@ final class VpnOperation extends Model
         return self::forInstance($service, $id)->whereIn('status', ['queued', 'running'])->exists();
     }
 
+    public static function transferPending(string $service, int $id): bool
+    {
+        return self::forInstance($service, $id)->where('action', 'transfer')
+            ->whereIn('status', ['queued', 'running'])->exists();
+    }
+
     public static function start(string $service, int $id): ?self
     {
-        $operation = self::forInstance($service, $id)->where('status', 'queued')->latest('id')->first();
+        $operation = self::forInstance($service, $id)->where('status', 'queued')->where('action', '!=', 'transfer')->latest('id')->first();
         $operation?->recordProgress(5, 'اجرای عملیات شروع شد.', 'running');
 
         return $operation;
@@ -76,7 +87,29 @@ final class VpnOperation extends Model
             ]);
         }
 
+        $latest = $operations->first();
+        if ($latest instanceof self && $latest->status === 'succeeded' && $latest->action === 'transfer' && isset($latest->transfer_context['dns'])) {
+            $dns = $latest->transfer_context['dns'];
+            $ready = [];
+            foreach ($dns['hosts'] as $host) $ready = array_merge($ready, self::addresses($host));
+            $checks = [];
+            foreach ($dns['domains'] as $domain) {
+                $addresses = self::addresses($domain);
+                $checks[] = [
+                    'domain' => $domain,
+                    'ready' => $addresses && !array_diff($addresses, $ready),
+                ];
+            }
+            $latest->setAttribute('dns_checks', $checks);
+        }
         return $operations;
+    }
+
+    private static function addresses(string $host): array
+    {
+        if (filter_var($host, FILTER_VALIDATE_IP)) return [$host];
+        $records = @dns_get_record($host, DNS_A | DNS_AAAA) ?: [];
+        return array_values(array_filter(array_map(fn ($record) => $record['ip'] ?? $record['ipv6'] ?? null, $records)));
     }
 
     private static function forInstance(string $service, int $id)

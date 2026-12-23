@@ -278,19 +278,15 @@ class ReceiptAiAutoApproveRunner
 
                 if (!$checks['ok']) {
                     if (!empty($checks['tracking_duplicate'])) {
-                        $fresh = UserBotOrder::where('id', $order->id)
-                            ->where('status', 'pending')
-                            ->first();
+                        $fresh = DB::transaction(function () use ($order) {
+                            $pending = UserBotOrder::where('status','pending')->whereNull('payment_confirmed_at')
+                                ->lockForUpdate()->find($order->id);
+                            if (!$pending) return null;
+                            $pending->update(['status'=>'rejected','rejected_at'=>now(),'card_sms_match_key'=>null]);
+                            return $pending;
+                        },3);
 
                         if ($fresh) {
-                            $fresh->update([
-                                'status' => 'rejected',
-                                'rejected_at' => now(),
-                                'card_sms_match_key' => null,
-                            ]);
-
-                            $fresh->refresh();
-
                             $this->disableUserBotOrderButtons($setting, $fresh);
                             $this->notifyUserBotRejectedByAi($setting, $fresh);
                         }
@@ -918,7 +914,7 @@ class ReceiptAiAutoApproveRunner
         };
 
         $buyerKeyboard = $buyerSession->is_logged_in
-            ? UserBotKeyboard::user($buyerSession->is_logged_in ? $this->isLoggedInVolumeAccount($buyerSession) : $isVolumePartner)
+            ? UserBotKeyboard::forSession($buyerSession, $setting)
             : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner);
 
         if ($order->order_type === 'buy_account' && !empty($result['subscribe_url'])) {
@@ -969,7 +965,7 @@ class ReceiptAiAutoApproveRunner
             $buyerSession->telegram_chat_id,
             "❌ رسید شما رد شد\n\n🧾 شماره سفارش: <b>{$orderNo}</b>",
             $buyerSession->is_logged_in
-                ? UserBotKeyboard::user($this->isLoggedInVolumeAccount($buyerSession))
+                ? UserBotKeyboard::forSession($buyerSession, $setting)
                 : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
         );
     }

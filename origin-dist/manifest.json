@@ -10,39 +10,41 @@
     "scripts/tunnel-origin/build.py": "c8839b0ec3423100ced65c4f0b16864e8a640ade14725cab71feb9ec0dd338fb",
     "scripts/tunnel-origin/copy_stream_test.go": "2ff152426eabc87f4264a1910de711d5bbbb50e7e712aeaf8ada0c777fc08446",
     "scripts/tunnel-origin/go.mod": "7229046022a13890bd160be4ed3450b6795ba3e9060182e2c8c3d48f825b4ca9",
-    "scripts/tunnel-origin/host.py": "219bea23fc7ca426961044c36eb5e39e3f2fe8008829ad7b15df0607d05331ea",
-    "scripts/tunnel-origin/main.go": "9333f11e77fb2ac4136cd2bbe08beadd8c34f207ac85c79c2ec7933d6a85980e",
-    "scripts/tunnel-origin/main_test.go": "9a108a605a5f0dcc821713c7a3924e532261b460eddc9c75b0d9cf7caf8fe714",
+    "scripts/tunnel-origin/host.py": "259e468b31c023f1a9ce8bd22ffd137454f36fa981b6fe00723a2b5e41957083",
+    "scripts/tunnel-origin/main.go": "af2605ea73d24582a5ecd79a631b6684359af3cefd037ce834019bc32266ac5d",
+    "scripts/tunnel-origin/main_test.go": "85c9ec7039bc14ae76e47ae828f9b74139bd19c1e5af08d81cc6884f3082ca63",
     "scripts/tunnel-origin/port_helpers_test.go": "19ac9cda736f1ef440abb258233400aa1601ec43f8c2a2f2054d2dd542d50ce1",
     "scripts/tunnel-origin/probe.go": "3e255ec04d8b166def1dc9364a83a60b392d3a10f6eba862dd7ea3f259da5743",
+    "scripts/tunnel-origin/proxy_v2.go": "93c72a1ad63779ebd82f1ecd834ebba62e85b2da022b9cb835adc8c154d20891",
+    "scripts/tunnel-origin/proxy_v2_test.go": "efcfe880bc38dd8e8e60ed54a41ed9fa2f8269089081a8ee8fa6c2906fe5d889",
     "scripts/tunnel-origin/relay_memory_test.go": "1dcdcac4862cefa0fcc6ec2595e6a8b2e1b7db4b4fa1ab7ebe98855ccaf1c9a4",
     "scripts/tunnel-origin/tls.go": "bda06689015b8f9dae4da4e1d69f3b284fcd9c4609f94abde677c3660b762aaa",
-    "scripts/tunnel-origin/udp.go": "c55aafeeee9fac629930bcfd4527fe6584d7424fd02e4bace75706dbca90abe4",
+    "scripts/tunnel-origin/udp.go": "dc0e36c480ba8ac306acc8d6ffd1c42341caca93e86596592806409c21dd9fae",
     "scripts/verify-origin.py": "182fe4fd23e5c8731dfb2ffb110574baa2d16d84730dfa08c4f3740e4445f3b5"
   },
   "archives": {
     "amd64": {
       "file": "tunnel-origin-linux-amd64.gz",
-      "sha256": "be13b22ca39c41d4ceea97b94c512e49b04e83a1eb21ba1d124adbd76b8e497b",
-      "binary_sha256": "cca0b908bc3a8501f1546c722e995feb899ca6c99349362ae58242c5d39ef535",
-      "bytes": 5468322,
+      "sha256": "f5c4ab4df03b628a52c185fb758df8984d0c73d1cb39f59475c25ad9e3197b3c",
+      "binary_sha256": "f1963877daa6cb6047d1c917f2bb9c3a87193a5f06822de199103b242b2c7ed1",
+      "bytes": 5492898,
       "selftest": {
         "file": "selftest-linux-amd64.gz",
-        "sha256": "4c4ad0641d8c05c9f24ee615e9259fd45ec8188ac5a52ee2e62735c90e696838",
-        "binary_sha256": "80aea3776b13619c9f90fa1433c2ce6dc3d636c925230ebb6973866c65e4292a",
-        "bytes": 6504610
+        "sha256": "e1f67931c3a36111aff889288ca863833de32bc3f5ed1d785168fced04921576",
+        "binary_sha256": "33f89cf9ec2f7b9d59d8c615b9911f3b28ba352d4a5c3956b1f908bf0162056e",
+        "bytes": 6545570
       }
     },
     "arm64": {
       "file": "tunnel-origin-linux-arm64.gz",
-      "sha256": "81e171292776259c8ee6823a0299a8d66271b9e567af05ad06266e2faf247fb0",
-      "binary_sha256": "77317914a7b62dc668d0fd5e5dd5dc18ddee55b30893abde9e71b54d96073ebe",
-      "bytes": 4980898,
+      "sha256": "f9974f0db012c69d7530145760ad1cab5cc8d899f57a5c70aadfee63074e6421",
+      "binary_sha256": "2fed557b2d4a9cdf808ccc066b9e2c748692eb152e3c0f228175c7f1741bc81a",
+      "bytes": 5046434,
       "selftest": {
         "file": "selftest-linux-arm64.gz",
-        "sha256": "409a2be416e29ab0f1cb43ee1745678813a211677cb6a22fb2b34da2b52eb184",
-        "binary_sha256": "9743a611a296ef1a766fe3272a3dc64c69a6268dd8ec3ae5eb3b57d5cd4220cc",
-        "bytes": 5963938
+        "sha256": "18235ea237625b5f5ebbd812abc59a28737e0b17dc5bd0ed50114ca8f4f3fc1d",
+        "binary_sha256": "ce38e4930a12e07ae7ead0b38331ca78865d5ec3b3ef15fb299c11b2599c1ba0",
+        "bytes": 6029474
       }
     }
   }

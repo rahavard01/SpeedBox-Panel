@@ -23,7 +23,7 @@ for (const path of paths) {
   const copied = [], encoded = [], errors = [], requests = [];
   const modal = {};
   const ctx = vm.createContext({
-    viewUserData: modal, createResult: {}, clear() {}, loadPlanEnables: async () => {},
+    reservationWarning: ref(false), refreshReservationState: async () => {}, fetchLatestWallet: async () => {}, viewUserData: modal, createResult: {}, clear() {}, loadPlanEnables: async () => {},
     viewMode: ref('result'), extendChoice: ref(''), extendBusy: ref(false), showViewUser: ref(false),
     viewAction: ref(''), viewBanChecked: ref(false), viewIsVolumeAccount: ref(false),
     tariffPlanGroups: ref([]), volumeTariffGroups: ref([]), timeTariffGroups: ref([]),

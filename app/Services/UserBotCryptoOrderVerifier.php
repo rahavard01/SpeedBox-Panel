@@ -429,9 +429,11 @@ class UserBotCryptoOrderVerifier
                 $order->update(['status' => 'failed', 'crypto_meta' => array_merge($order->crypto_meta ?: [], ['failed_reason' => 'duplicate_tx_hash'])]);
                 return ['ok' => false, 'state' => 'duplicate', 'message' => 'این پرداخت قبلاً برای درخواست دیگری ثبت شده است', 'order' => $order->fresh()];
             }
+            $confirmedAt = $order->crypto_paid_at ?? now();
             $order->update([
                 'status' => 'crypto_checking', 'crypto_tx_hash' => $payment['tx_hash'],
-                'crypto_paid_at' => $order->crypto_paid_at ?: now(),
+                'crypto_paid_at' => $confirmedAt,
+                'payment_confirmed_at' => $order->payment_confirmed_at ?? $confirmedAt,
                 'crypto_meta' => array_merge($order->crypto_meta ?: [], [
                     'verified_at' => now()->toIso8601String(), 'chain_amount' => $payment['amount'],
                     'chain_network' => $payment['network'], 'tx_hash' => $payment['tx_hash'],
@@ -465,6 +467,12 @@ class UserBotCryptoOrderVerifier
     {
         if (!isset($outcome['order'])) return;
         $order = $outcome['order'];
+        if ($order->order_type==='store' && !empty($outcome['ok'])) {
+            $setting=UserBotSetting::find($order->setting_id);
+            if ($setting) app(\App\Services\UserBot\UserBotOrderDeliveryService::class)
+                ->notifyApproved($setting,$order,$outcome['result'],'crypto');
+            return;
+        }
         try {
             if ($outcome['state'] === 'approved') {
                 $this->notifyBuyer($order, 'paid', $outcome['result']);
@@ -476,7 +484,7 @@ class UserBotCryptoOrderVerifier
                 $this->notifyBuyer($order, 'failed');
             }
         } catch (\Throwable $error) {
-            Log::warning('Crypto fulfillment notification failed.', ['order_id' => $order->id, 'error' => $error->getMessage()]);
+            Log::warning('Crypto fulfillment notification failed.', ['order_id' => $order->id, 'error_type' => $error::class]);
         }
     }
 
@@ -550,8 +558,8 @@ class UserBotCryptoOrderVerifier
             : ($isVolumePartner && !$isBothPartner);
 
         $keyboard = $session->is_logged_in
-            ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
-            : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner);
+            ? UserBotKeyboard::forSession($session, $setting)
+            : (new \App\Services\UserBot\BotAccounts($setting,$session))->guestHome($isVolumePartner && !$isBothPartner);
 
         $bot->sendMessage(
             $session->telegram_chat_id,
@@ -608,6 +616,7 @@ class UserBotCryptoOrderVerifier
         $orderNo = $order->order_code ?: $order->id;
 
         $orderTypeText = match ($order->order_type) {
+            'store' => 'خرید محصول',
             'buy_traffic' => $this->isVolumeOrder($order) ? 'خرید ترافیک' : 'خرید ترافیک اضافه',
             'renew_account' => 'تمدید اکانت',
             default => 'خرید اکانت',
@@ -619,9 +628,9 @@ class UserBotCryptoOrderVerifier
 
         return "🔢 شماره سفارش: <b>{$orderNo}</b>\n"
             . "👤 کاربر تلگرام: <b>{$telegramUser}</b>\n"
-            . "👤 نام کاربری اکانت: <code>" . e($this->formatUsername($order->account_email ?? ($session->account_email ?? null))) . "</code>\n"
+            . ($order->order_type==='store' ? '' : "👤 نام کاربری اکانت: <code>" . e($this->formatUsername($order->requested_email ?: $order->account_email) ?: 'خودکار') . "</code>\n")
             . "📦 نوع سفارش: <b>{$orderTypeText}</b>\n"
-            . "🧩 طرح: <b>" . e($this->planFullTitle(is_array($selected) ? $selected : [])) . "</b>\n"
+            . ($order->order_type==='store' ? "🛍 محصول: <b>" : "🧩 طرح: <b>") . e($order->order_type==='store' ? $selected['title'] : $this->planFullTitle(is_array($selected) ? $selected : [])) . "</b>\n"
             . ($order->traffic_gb ? "📊 ترافیک: <b>{$order->traffic_gb} گیگ</b>\n" : "")
             . "💰 مبلغ سفارش: <b>" . number_format((int) $order->amount) . " تومان</b>\n"
             . "💲 ارز: <code>{$order->crypto_asset}</code>\n"
@@ -648,8 +657,8 @@ class UserBotCryptoOrderVerifier
             : ($isVolumePartner && !$isBothPartner);
 
         $keyboard = $session->is_logged_in
-            ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
-            : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner);
+            ? UserBotKeyboard::forSession($session, $setting)
+            : (new \App\Services\UserBot\BotAccounts($setting,$session))->guestHome($isVolumePartner && !$isBothPartner);
 
         $amount = number_format((int) $order->amount);
         $cryptoAmount = number_format((float) $order->crypto_amount, 6, '.', '');
@@ -686,57 +695,14 @@ class UserBotCryptoOrderVerifier
             return;
         }
 
-        $header =
-            "☑️ پرداخت رمزارزی شما تأیید شد.\n"
-            . "ارز: <code>{$order->crypto_asset}</code>\n"
-            . "شبکه: <code>{$order->crypto_network}</code>\n"
-            . "مبلغ پرداخت: <code>{$cryptoAmount}</code>\n\n";
-
         $result = array_replace($result, $order->payload['subscription_result'] ?? []);
-        $selected = $order->payload['selected_plan'] ?? [];
-
-        $buyerText = match ($order->order_type) {
-            'buy_traffic' =>
-                $header
-                . "✅ {$result['traffic_gb']} گیگ ترافیک با موفقیت به اکانت زیر اضافه شد:\n\n"
-                . "👤 نام کاربری: <code>" . $this->formatUsername($result['email'] ?? null) . "</code>"
-                . ($this->isVolumeOrder($order) ? "\n📅 تاریخ انقضای جدید: <b>" . $this->formatTimestamp($result['new_expired_at'] ?? null) . "</b>" : "")
-                . ($this->isVolumeOrder($order) ? "\n📊 ترافیک باقی‌مانده: <b>" . $this->formatTrafficBytes($result['traffic_remaining_bytes'] ?? null) . "</b>" : ""),
-
-            'renew_account' =>
-                $header
-                . "✅ اکانت زیر با موفقیت تمدید شد:\n\n"
-                . "👤 <code>" . $this->formatUsername($result['email'] ?? null) . "</code>\n\n"
-                . "🧩 طرح: <b>" . e($this->planFullTitle(is_array($selected) ? $selected : ['title' => $result['plan_title'] ?? '-'])) . "</b>\n"
-                . "📅 تاریخ انقضای جدید: <b>" . $this->formatTimestamp($result['new_expired_at'] ?? null) . "</b>",
-
-            default =>
-                $header
-                . "✅ اکانت شما با موفقیت ساخته شد\n\n"
-                . "👤 نام کاربری:\n<code>" . $this->formatUsername($result['email'] ?? null) . "</code>\n\n"
-                . "🔗 لینک سابسکرایب:\n<code>{$result['subscribe_url']}</code>",
-        };
-
-        if (!empty($result['reserved'])) {
-            $reserve = $result['reservation'];
-            $buyerText = $header . "✅ طرح رزرو شما با موفقیت ثبت شد.\n\n"
-                . "👤 نام کاربری: <code>" . e($this->formatUsername($result['email'] ?? null)) . "</code>\n"
-                . "📦 طرح رزرو: <b>" . e($reserve['title']) . "</b>\n"
-                . "📊 ترافیک: " . e($reserve['traffic_label']) . "\n⏳ " . e($reserve['activation_label']);
-        }
-
-        if ($order->order_type === 'buy_account' && !empty($result['subscribe_url'])) {
-            $account = DB::table('v2_user')->where('email', $result['email'] ?? '')->first();
-            if ($account) {
-                $buyerText = $header . BotAccountMessages::created($account, (string) $result['subscribe_url']);
-            }
-            $bot->sendPurchasedAccount(
-                $session->telegram_chat_id,
-                $account,
-                (string) $result['subscribe_url'],
-                $buyerText,
-                $keyboard
-            );
+        $selected = $order->payload['selected_plan'] ?? ['title' => $result['plan_title'] ?? '-'];
+        $account = $order->target_user_id ? DB::table('v2_user')->find($order->target_user_id)
+            : DB::table('v2_user')->where('email', $result['email'] ?? '')->first();
+        $buyerText = \App\Services\UserBot\BotOrderMessages::fulfilled($order->order_type, $account, $result,
+            $this->planFullTitle(is_array($selected) ? $selected : []), $this->isVolumeOrder($order), $order->traffic_gb);
+        if ($account && $order->order_type === 'buy_account' && !empty($result['subscribe_url'])) {
+            $bot->sendPurchasedAccount($session->telegram_chat_id, $account, (string) $result['subscribe_url'], $buyerText, $keyboard);
         } else {
             $bot->sendMessage($session->telegram_chat_id, $buyerText, $keyboard);
         }

@@ -451,44 +451,7 @@ class TelegramNotifier
 
     protected function buildPartnerBotMainMenu(\App\Models\User $user): array
     {
-        $role = (int)($user->role ?? 2);
-        $isAdmin = $role === 1;
-        $partnerPlanType = $user->partner_plan_type ?? 'time';
-        $isVolumePartner = !$isAdmin && $partnerPlanType === 'volume';
-
-        if ($isAdmin) {
-            $keyboard = [
-                [ ['text' => '🛒 خرید اکانت جدید'] ],
-                [ ['text' => '🔁 تمدید اکانت'], ['text' => '➕ خرید ترافیک'] ],
-                [ ['text' => '👤 اطلاعات کاربر'] ],
-                [ ['text' => '🧾 رسیدهای بررسی‌ نشده'] ],
-                [ ['text' => '📣 ارسال پیام گروهی'] ],
-                [ ['text' => '🚪 خروج'] ],
-            ];
-        } elseif ($isVolumePartner) {
-            $keyboard = [
-                [ ['text' => '🛒 خرید اکانت جدید'] ],
-                [ ['text' => '➕ خرید ترافیک'] ],
-                [ ['text' => '👤 اطلاعات کاربر'], ['text' => '💰 اعتبار کیف پول'] ],
-                [ ['text' => '💳 شارژ کیف پول'] ],
-                [ ['text' => '🚪 خروج'] ],
-            ];
-        } else {
-            $keyboard = [
-                [ ['text' => '🛒 خرید اکانت جدید'] ],
-                [ ['text' => '🔁 تمدید اکانت'], ['text' => '➕ خرید ترافیک اضافه'] ],
-                [ ['text' => '👤 اطلاعات کاربر'], ['text' => '💰 اعتبار کیف پول'] ],
-                [ ['text' => '💳 شارژ کیف پول'] ],
-                [ ['text' => '🚪 خروج'] ],
-            ];
-        }
-
-        return [
-            'keyboard' => $keyboard,
-            'resize_keyboard' => true,
-            'one_time_keyboard' => false,
-            'is_persistent' => true,
-        ];
+        return PartnerBotMenu::build(true, $user);
     }
 
     public function disableReceiptButtons(int $receiptId): void

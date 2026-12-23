@@ -8,9 +8,21 @@ use Illuminate\Support\Facades\Schema;
 
 class TunnelManager
 {
-    public const REVERSE = ['tcp','tcpmux','stealth','pck','ws','wss','wsmux','wssmux','kcp','quic','udp','naive','xhttp','reality'];
-    public const DIRECT = ['xdi','paqet','pck','udp','quic','sni'];
+    public const REVERSE = ['tcp','tcpmux','stealth','pck','ws','wss','wsmux','wssmux','kcp','quic','udp','xdi','naive','xhttp','reality','sudoku','ledger'];
+    public const DIRECT = ['xdi','paqet','pck','udp','quic','sni','gre','ip6gre'];
+    public const KERNEL_GRE = ['gre', 'ip6gre'];
     public const READ_ONLY = ['logs','preview','history','maintenance-status'];
+
+    public static function encryptionModes(string $kind, string $transport): array
+    {
+        if ($kind !== 'reverse') return [];
+        return match ($transport) {
+            'tcp', 'tcpmux' => ['stealth', 'stealth+', 'scrap'],
+            'ws', 'wss', 'wsmux', 'wssmux', 'naive', 'xhttp', 'reality' => ['stealth', 'stealth+'],
+            'sudoku', 'ledger' => [$transport],
+            default => [],
+        };
+    }
 
     public static function busy(int $serverId): bool
     {
@@ -100,23 +112,27 @@ class TunnelManager
         return ['server_ids'=>$ids,'tunnel_ids'=>$tunnels];
     }
 
-    public function reservedPorts(ManagedServer $server): array
+    public function reservedPorts(ManagedServer $server, ?int $except = null, bool $includeForwardTargets = true): array
     {
         $ports=[(int)$server->ssh_port];
-        foreach(ServerTunnel::where('status','!=','deleted')->where(fn($q)=>$q->where('iran_server_id',$server->id)->orWhere('foreign_server_id',$server->id))->get() as $t) {
+        foreach(ServerTunnel::where('status','!=','deleted')->when($except, fn ($query) => $query->whereKeyNot($except))->where(fn($q)=>$q->where('iran_server_id',$server->id)->orWhere('foreign_server_id',$server->id))->get() as $t) {
             if(!empty($t->settings['source_identity_port']))$ports[]=(int)$t->settings['source_identity_port'];
             $iran=(int)$t->iran_server_id===(int)$server->id;
             if($t->engine!=='backpack') {
                 if($t->engine==='wattunnel')$ports[]=(int)$t->subnet;
                 if($t->engine==='wattunnel' && \App\Services\WatTunnelPorts::listener($t->settings)===(int)$server->id && $t->transport!=='icmp')$ports[]=(int)$t->settings['tunnel_port'];
                 if(!$iran && $t->engine==='gost' && $t->transport==='grpc')$ports[]=(int)$t->settings['tunnel_port'];
-                foreach($t->settings['mappings'] as $map)$ports=[...$ports,...range((int)$map[$iran?'public_port':'target_port'],(int)($map[$iran?'public_end':'target_end']??$map[$iran?'public_port':'target_port']))];
+                if ($iran || $includeForwardTargets) {
+                    foreach($t->settings['mappings'] as $map)$ports=[...$ports,...range((int)$map[$iran?'public_port':'target_port'],(int)($map[$iran?'public_end':'target_end']??$map[$iran?'public_port':'target_port']))];
+                }
                 continue;
             }
             $listenerIran=$t->kind==='reverse'?$t->orientation==='normal':$t->orientation==='swapped';
             if($t->kind==='reverse'&&($t->orientation==='swapped'||BackpackManaged::supported($t->transport)))$ports[]=40000+(int)$t->subnet;
-            if($iran===$listenerIran)$ports[]=(int)$t->settings['tunnel_port'];
-            foreach($t->settings['mappings'] as $map)$ports[]=(int)$map[$iran?'public_port':'target_port'];
+            if($iran===$listenerIran && !in_array($t->transport, self::KERNEL_GRE, true))$ports[]=(int)$t->settings['tunnel_port'];
+            if ($iran || $includeForwardTargets) {
+                foreach($t->settings['mappings'] as $map)$ports[]=(int)$map[$iran?'public_port':'target_port'];
+            }
         }
         if($server->machine_id) foreach(\App\Models\ProxyServer::where('machine_id',$server->machine_id)->pluck('server_port') as $port)$ports[]=(int)$port;
         return array_values(array_unique(array_filter($ports,fn($port)=>$port>0&&$port<=65535)));
@@ -135,8 +151,9 @@ class TunnelManager
         foreach ($raw as $r) {
             $kind = $r['k'] ?? ''; $transport = $r['t'] ?? '';
             if ($directional && $kind === 'direct' && $transport === 'pck') $transport = 'paqet';
+            if ($kind === 'reverse' && $transport === 'vision') $transport = 'reality';
             if (!in_array($kind, ['reverse','direct'], true) || !is_string($transport)) continue;
-            $supported = in_array($transport, $kind === 'reverse' ? self::REVERSE : self::DIRECT, true) && !($orientation === 'swapped' && ($transport === 'paqet' || BackpackManaged::supported($transport)));
+            $supported = in_array($transport, $kind === 'reverse' ? self::REVERSE : self::DIRECT, true) && !($orientation === 'swapped' && ($transport === 'paqet' || in_array($transport, self::KERNEL_GRE, true) || BackpackManaged::supported($transport)));
             // Swapped carriers keep Iran ingress via the bridge's private L3 adapter.
             $status = in_array($r['s'] ?? '', ['ok','unstable','down','skipped','testing'], true) ? $r['s'] : 'down';
             $rows[] = ['id' => $orientation.':'.$kind.':'.$transport, 'kind' => $kind, 'transport' => $transport,

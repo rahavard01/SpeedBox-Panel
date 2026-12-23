@@ -25,6 +25,7 @@ class AccountOperationsTest extends TestCase
             $table->integer('role'); $table->boolean('banned')->default(false); $table->string('code')->nullable(); $table->timestamps();
         });
         (require database_path('migrations/2025_01_01_000000_create_speedbox_core_tables.php'))->up();
+        (require database_path('migrations/2026_12_19_000002_vpn_countries.php'))->up();
         Schema::table('v2_user', function (Blueprint $table) {
             $table->string('account_plan_name')->nullable(); $table->string('account_group_type')->nullable();
             $table->unsignedInteger('account_tariff_group_id')->nullable(); $table->string('account_plan_key')->nullable();
@@ -49,6 +50,10 @@ class AccountOperationsTest extends TestCase
         });
         (require database_path('migrations/2026_10_10_000003_create_connection_admission_leases.php'))->up();
         (require database_path('migrations/2026_10_11_000001_create_account_operation_history.php'))->up();
+        (require database_path('migrations/2026_12_14_000001_add_v2ray_accounting_markers.php'))->up();
+        // Production presence queries use the shared service_type and peer activity schema.
+        (require database_path('migrations/2026_11_16_000001_add_independent_wireguard.php'))->up();
+        (require database_path('migrations/2026_12_03_000001_add_wireguard_peer_activity.php'))->up();
         $this->planId = DB::table('v2_plan')->insertGetId(['name' => 'Basic', 'group_id' => 1, 'transfer_enable' => 100,
             'speed_limit' => 10, 'device_limit' => 3, 'reset_traffic_method' => 2, 'created_at' => time(), 'updated_at' => time()]);
         DB::table('panel_tariff_groups')->insert(['id' => 1, 'name' => 'Basic tariff', 'group_type' => 'time']);
@@ -169,8 +174,10 @@ class AccountOperationsTest extends TestCase
                 'source_ip' => $ip, 'lease_id' => 'lease', 'expires_at' => $expiry]);
         }
         $this->postJson('/api/admin/users/online', ['ids' => [$this->accountId]])->assertOk()->assertJsonPath('data.0.online_count', 1);
+        $this->getJson('/api/users/presence')->assertOk()->assertExactJson(['data' => ['online' => [$this->accountId], 'unknown' => []]]);
         $this->admin->forceFill(['role' => 2])->save();
         Sanctum::actingAs($this->admin, ['*']);
+        $this->getJson('/api/users/presence')->assertOk()->assertExactJson(['data' => ['online' => [], 'unknown' => []]]);
         $this->getJson($this->path('/details'))->assertForbidden();
         $this->patchJson($this->path(), ['remarks' => 'forbidden'])->assertForbidden();
         $this->postJson($this->path('/reset-secret'), ['confirmed' => true])->assertForbidden();

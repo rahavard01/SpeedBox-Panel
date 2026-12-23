@@ -2,9 +2,9 @@
 
 namespace App\Services\UserBot;
 
-use App\Models\UserBotSession;
+use App\Services\BotAccountMessages;
+
 use App\Models\UserBotSetting;
-use App\Support\JalaliDateFormatter;
 use App\Services\RuntimeSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -39,12 +39,12 @@ class UserBotExpiryWarningRunner
         try {
             $now = time();
             $sent = 0;
-            $this->candidateSessions($now)->select('sessions.id as session_id')
+            $this->candidateSessions($now)->select('recipient.id as session_id')
                 ->chunkById(200, function ($sessions) use ($now, &$sent) {
                     foreach ($sessions as $session) {
                         if ($this->sendWarning((int) $session->session_id, $now)) $sent++;
                     }
-                }, 'sessions.id', 'session_id');
+                }, 'recipient.id', 'session_id');
 
             return $sent;
         } finally {
@@ -54,25 +54,13 @@ class UserBotExpiryWarningRunner
 
     private function candidateSessions(int $now): \Illuminate\Database\Query\Builder
     {
-        return DB::table('user_bot_sessions as sessions')
-            ->join(
-                'user_bot_settings as settings',
-                'settings.id',
-                '=',
-                'sessions.setting_id'
-            )
-            ->join(
-                'v2_user as accounts',
-                'accounts.email',
-                '=',
-                'sessions.account_email'
-            )
+        return BotWarningRecipient::candidates()
             ->where('sessions.is_logged_in', 1)
             ->where('settings.is_enabled', 1)
             ->whereNotNull('settings.bot_token')
             ->where('settings.bot_token', '<>', '')
             ->whereNotNull('sessions.telegram_chat_id')
-            ->whereNotNull('sessions.account_sub_link')
+            ->whereNotNull('recipient.account_sub_link')
             ->whereNotNull('accounts.expired_at')
             ->where('accounts.banned', 0)
             ->where('accounts.expired_at', '>', $now)
@@ -82,11 +70,11 @@ class UserBotExpiryWarningRunner
                 $now + self::WARNING_WINDOW_SECONDS
             )
             ->where(function ($query) {
-                $query->whereNull('sessions.expiry_warning_for')
-                    ->orWhereNull('sessions.expiry_warning_account_id')
-                    ->orWhereColumn('sessions.expiry_warning_account_id', '<>', 'accounts.id')
+                $query->whereNull('recipient.expiry_warning_for')
+                    ->orWhereNull('recipient.expiry_warning_account_id')
+                    ->orWhereColumn('recipient.expiry_warning_account_id', '<>', 'accounts.id')
                     ->orWhereColumn(
-                        'sessions.expiry_warning_for',
+                        'recipient.expiry_warning_for',
                         '<>',
                         'accounts.expired_at'
                     );
@@ -97,13 +85,14 @@ class UserBotExpiryWarningRunner
     {
         try {
             if (!RuntimeSetting::get('userbot_remind_expire_enable', true)) return false;
-            $session = UserBotSession::query()->find($sessionId);
+            [$session, $recipient] = BotWarningRecipient::lookup($sessionId);
+            $linked = $recipient instanceof \App\Models\UserBotAccount;
 
             if (
                 !$session
                 || !$session->is_logged_in
                 || trim((string) $session->telegram_chat_id) === ''
-                || trim((string) $session->account_sub_link) === ''
+                || trim((string) $recipient->account_sub_link) === ''
             ) {
                 return false;
             }
@@ -120,10 +109,10 @@ class UserBotExpiryWarningRunner
 
             $account = $this->accountResolver->findCurrent(
                 $setting,
-                $session->account_sub_link
+                $recipient->account_sub_link
             );
 
-            if (!$account) {
+            if (!$account || ($linked && $recipient->user_id !== (int) $account['snapshot']['id'])) {
                 return false;
             }
 
@@ -134,25 +123,20 @@ class UserBotExpiryWarningRunner
                 !empty($snapshot['banned'])
                 || $expiredAt <= $now
                 || $expiredAt > $now + self::WARNING_WINDOW_SECONDS
-                || ((int) $session->expiry_warning_for === $expiredAt
-                    && (int) $session->expiry_warning_account_id === (int) $snapshot['id'])
+                || ((int) $recipient->expiry_warning_for === $expiredAt
+                    && (int) $recipient->expiry_warning_account_id === (int) $snapshot['id'])
             ) {
                 return false;
             }
 
             $isVolume = $this->accountResolver->isVolumeAccount($snapshot);
 
-            (new UserBotTelegram((string) $setting->bot_token))
-                ->sendMessage(
-                    $session->telegram_chat_id,
-                    $this->warningText($snapshot, $expiredAt, $isVolume),
-                    UserBotKeyboard::user($isVolume, app(AccountTrafficResetPolicy::class)->hasPeriodicReset($snapshot))
-                );
-
-            $session->forceFill([
-                'account_email' => $account['email']
-                    ?? $session->account_email,
-                'account_snapshot' => $snapshot,
+            $text = $this->warningText($snapshot, $expiredAt, $isVolume, $linked);
+            [$text, $keyboard] = $linked ? BotWarningRecipient::compose($session, $setting, $recipient, $text)
+                : [$text, UserBotKeyboard::user($isVolume, app(AccountTrafficResetPolicy::class)->hasPeriodicReset($snapshot))];
+            (new UserBotTelegram((string) $setting->bot_token))->sendMessage($session->telegram_chat_id, $text, $keyboard);
+            $recipient->forceFill([
+                ...($linked ? [] : ['account_email' => $account['email'], 'account_snapshot' => $snapshot]),
                 'expiry_warning_for' => $expiredAt,
                 'expiry_warning_account_id' => (int) $snapshot['id'],
                 'expiry_warning_sent_at' => now(),
@@ -162,7 +146,7 @@ class UserBotExpiryWarningRunner
         } catch (Throwable $e) {
             Log::warning('User bot expiry warning failed.', [
                 'session_id' => $sessionId,
-                'error' => $e->getMessage(),
+                'error_type' => $e::class,
             ]);
 
             return false;
@@ -172,41 +156,23 @@ class UserBotExpiryWarningRunner
     private function warningText(
         array $snapshot,
         int $expiredAt,
-        bool $isVolume
+        bool $isVolume,
+        bool $linked = false
     ): string {
-        $username = e($this->formatUsername(
-            $snapshot['email'] ?? null
-        ));
-
-        $date = JalaliDateFormatter::forTelegram(
-            $expiredAt,
-            'H:i d-m-Y',
-            '-'
-        );
-
-        $action = $isVolume
-            ? '➕ خرید ترافیک'
-            : '🔄 تمدید اکانت';
+        $action = $isVolume ? '➕ خرید ترافیک' : '🔄 تمدید اکانت';
+        $reserve = $snapshot['reservation'] ?? null;
+        $account = (object) $snapshot;
 
         return "⏳ <b>یادآوری پایان اعتبار اکانت</b>\n\n"
-            . "کاربر عزیز، کمتر از ۲۴ ساعت تا پایان اعتبار اکانت شما باقی مانده است.\n\n"
-            . "👤 نام کاربری: <code>{$username}</code>\n"
-            . "📅 تاریخ انقضا: <b>{$date}</b>\n\n"
-            . (!empty($snapshot['reservation'])
-                ? '📦 طرح رزرو: '.e($snapshot['reservation']['title'])."\n".e($snapshot['reservation']['activation_label'])
-                : "برای جلوگیری از قطع‌شدن سرویس، لطفاً از گزینه «{$action}» استفاده کنید.");
-    }
-
-    private function formatUsername(?string $email): string
-    {
-        if (!$email) {
-            return '-';
-        }
-
-        $username = str_replace('@', '-', $email);
-        $username = str_replace('.com', '', $username);
-
-        return $username ?: '-';
+            ."کاربر عزیز، کمتر از ۲۴ ساعت تا پایان اعتبار اکانت شما باقی مانده است."
+            .BotAccountMessages::DIVIDER
+            .BotAccountMessages::lines([
+                BotAccountMessages::identity($account),
+                BotAccountMessages::planRow('🧩 طرح فعال', BotAccountMessages::activePlanName($account)),
+                '📅 تاریخ انقضا: <b>'.BotAccountMessages::date($expiredAt).'</b>',
+            ])
+            .($reserve ? BotAccountMessages::DIVIDER.BotAccountMessages::reservationWarning($reserve)
+                : ($linked ? '' : "\n\nبرای جلوگیری از قطع‌شدن سرویس، لطفاً از گزینه «{$action}» استفاده کنید."));
     }
 
     private function acquireLock(): bool

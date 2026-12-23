@@ -13,7 +13,12 @@ class UserBotOrderProcessor
         return DB::transaction(function () use ($order) {
             $order = UserBotOrder::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             if ($order->status === 'done') return $order->payload['subscription_result'] ?? ['ok' => true, 'type' => $order->order_type, 'email' => $order->account_email];
+            if ($order->target_user_id && !DB::table('v2_user')->where('id', $order->target_user_id)
+                ->where('email', $order->account_email)->lockForUpdate()->first()) {
+                return ['ok' => false, 'message' => 'مشخصات اکانت سفارش تغییر کرده است.'];
+            }
             $result = match ($order->order_type) {
+                'store' => \App\Services\Store\Store::fulfill($order),
                 'buy_traffic' => $this->approveBuyTraffic($order),
                 'renew_account' => $this->approveRenewAccount($order),
                 default => $this->approveBuyAccount($order),
@@ -32,6 +37,13 @@ class UserBotOrderProcessor
 
         [$tariffGroupId, $planKey] = $this->parsePlanKey((string) $order->plan_key);
 
+        $name = null;
+        if ($order->requested_email) {
+            [$name, $domain] = explode('@', $order->requested_email, 2);
+            if ($domain !== strtolower(trim($owner->code)).'.com') {
+                return ['ok' => false, 'message' => 'کد پنل سفارش تغییر کرده است.'];
+            }
+        }
         $result = app(PanelAccountActionService::class)->createAccountForPanelUser(
             $owner,
             $planKey,
@@ -39,7 +51,9 @@ class UserBotOrderProcessor
             $tariffGroupId,
             $order->traffic_gb ? (int) $order->traffic_gb : null,
             false,
-            'telegram_bot'
+            'telegram_bot',
+            $name,
+            $order->id
         );
 
         if (empty($result['ok'])) {
@@ -52,6 +66,13 @@ class UserBotOrderProcessor
         }
 
         $subUrl = $this->makeSubscribeUrl((string) ($created['token'] ?? ''));
+        if (\Illuminate\Support\Facades\Schema::hasTable('user_bot_accounts')) {
+            $buyer = \App\Models\UserBotSession::where('setting_id', $order->setting_id)->lockForUpdate()->find($order->session_id);
+            if ($buyer && $buyer->state !== 'manager') {
+                (new BotAccounts(\App\Models\UserBotSetting::findOrFail($order->setting_id), $buyer))->save($created['id'], $subUrl);
+            }
+            $order->target_user_id = $created['id'];
+        }
 
         $order->update([
             'status' => 'done',
@@ -81,15 +102,25 @@ class UserBotOrderProcessor
 
         [$tariffGroupId, $planKey] = $this->parsePlanKey((string) $order->plan_key);
 
-        $result = app(PanelAccountActionService::class)->renewAccountForPanelUser(
-            $owner,
-            (string) $order->account_email,
-            $planKey,
-            $tariffGroupId,
-            'telegram_bot',
-            (int) $order->id,
-            $order->payload['subscription_purchase_snapshot'] ?? null
-        );
+        $actions = app(PanelAccountActionService::class);
+        $snapshot = $order->payload['subscription_purchase_snapshot'] ?? null;
+        if ($planKey === 'volume_gig') {
+            $gift = DB::table('v2_user')->find($order->target_user_id);
+            if (!$gift || !\App\Services\Growth\Gifts::isTrial($gift) || !$snapshot ||
+                !app(\App\Services\AccountTariffResolver::class)->isVolume($gift) ||
+                (int) $snapshot['quantity'] !== (int) $order->traffic_gb) {
+                return ['ok' => false, 'message' => 'طرح تمدید هدیه تغییر کرده است.'];
+            }
+            $result = $actions->topupTrafficForPanelUser(
+                $owner, (string) $order->account_email, (int) $order->traffic_gb, $tariffGroupId,
+                'telegram_bot', true, (int) $order->id, $snapshot
+            );
+        } else {
+            $result = $actions->renewAccountForPanelUser(
+                $owner, (string) $order->account_email, $planKey, $tariffGroupId,
+                'telegram_bot', (int) $order->id, $snapshot
+            );
+        }
 
         if (empty($result['ok'])) {
             return $result;

@@ -97,7 +97,7 @@ try {
     $a=$makeUser('one@alpha.com');$b=$makeUser('alpha@custom.test');$c=$makeUser('three@beta.com');$stale=$makeUser('stale@alpha.com',time());
     $admission=app(App\Services\ConnectionAdmission::class);
     $leases=[];
-    $acquire=function($node,$user,$ip)use($admission,&$leases,$check){$id=bin2hex(random_bytes(16));$data=['operation'=>'acquire','user_id'=>$user,'source_ip'=>$ip,'lease_id'=>$id];$check($admission->handle($node,$data)['allowed'],'Connection admitted');$leases[]=[$node,$data];};
+    $acquire=function($node,$user,$ip)use($admission,&$leases,$check){$id=bin2hex(random_bytes(32));$data=['operation'=>'acquire','user_id'=>$user,'source_ip'=>$ip,'lease_id'=>$id];$check($admission->handle($node,$data)['allowed'],'Connection admitted');$leases[]=[$node,$data];};
     $check($status->summary()===['users'=>0,'ips'=>0],'Recent traffic alone does not make a user online');
     $acquire($nodeA,$a,'192.0.2.1');$acquire($nodeB,$a,'192.0.2.1');
     $check($status->summary()===['users'=>1,'ips'=>1],'Same account/IP across nodes counted once globally');
@@ -154,6 +154,227 @@ try {
     $check($status->nodeUserCounts([$nodeB->id])===[],'Expired node leases ignored');
     $acquire($nodeA,$a,'192.0.2.6');DB::table('v2_user')->where('id',$a)->delete();
     $check($status->summary()===['users'=>0,'ips'=>0] && $status->nodeUserCounts([$nodeA->id])===[],'Deleted accounts cannot leave ghost online counts');
+    // Billing and admission share the account, but presence must never start its expiry clock.
+    $table = fn ($id) => DB::table('v2_user')->where('id', $id);
+    $check((int) $table($b)->value('v2ray_last_seen_at') > 0 && (int) $table($b)->value('t') === 0, 'Release does not start billing');
+    $acquire($nodeB, $b, '192.0.2.9');
+    $lease = end($leases)[1];
+    $renew = array_replace($lease, ['operation' => 'renew']);
+    $check(!$admission->handle($nodeB, array_replace($renew, ['lease_id' => 'wrong']))['allowed'], 'Stale renewal denied');
+    $check($admission->handle($nodeB, $renew)['allowed'], 'Owner renewal accepted');
+    $table($b)->update(['v2ray_last_seen_at' => null]);
+    $expired = time() - 3;
+    DB::table('speedbox_connection_leases')->where('user_id', $b)->update(['expires_at' => $expired]);
+    $admission->pruneExpired();
+    $check((int) $table($b)->value('v2ray_last_seen_at') === $expired - $admission::TTL, 'Missed release retains last grant time');
+    $check(!$admission->handle($nodeB, $renew)['allowed'], 'Expired ID cannot be renewed');
+
+    $nodeA->rate = 1;
+    $nodeA->rate_time_enable = true;
+    $nodeA->rate_time_ranges = [['start' => '04:00', 'end' => '04:59', 'rate' => 2]];
+    $controller = app(App\Http\Controllers\Api\Node\NodeController::class);
+    $send = function ($rows) use ($nodeA, $controller) {
+        $req = Request::create('/report', 'POST', ['traffic_v2' => $rows]);
+        $req->attributes->set('speedbox_node', $nodeA);
+        return $controller->report($req)->getData(true);
+    };
+    $at = strtotime('yesterday 04:15:20');
+    $packet = ['user_id' => $b, 'generation' => 0, 'u' => 123, 'd' => 0,
+        'captured_at' => $at, 'id' => bin2hex(random_bytes(16))];
+    $otherDay = array_replace($packet, ['captured_at' => strtotime('today midnight'), 'id' => bin2hex(random_bytes(16))]);
+    $ack = $send([$packet, $otherDay]);
+    $check($ack['data'] && hash_equals(hash('sha256', $packet['id'].$otherDay['id']), $ack['traffic_receipt']), 'Committed batch receipt');
+    $send([$otherDay, $packet]);
+    $check((int) $table($b)->value('u') === 369, 'Tariff at capture, retry idempotent');
+    $check(DB::table('v2_stat_user')->where('user_id', $b)->count() === 2, 'Separate daily usage');
+    $check((int) $table($b)->value('t') === strtotime('today midnight'), 'Old replay never moves activity backwards');
+    $plan = DB::table('v2_plan')->insertGetId(['name'=>'lab','group_id'=>1,'transfer_enable'=>100,'reset_traffic_method'=>0,'created_at'=>time(),'updated_at'=>time()]);
+    $requestReset = Request::create('/', 'POST', ['confirmed'=>true, 'reason'=>'Lab']);
+    $requestReset->setUserResolver(fn () => (object) ['id'=>42,'role'=>1,'email'=>'admin@example.test']);
+    $mixed = app(App\Services\SubscriptionTrafficReset::class)->generationAfterReset($table($b)->first());
+    $check($mixed['v2ray_legacy_generation'] === 1 && $mixed['subscription_generation'] === 1, 'Legacy support isolated to one period');
+    $table($b)->update($mixed + ['u'=>0, 'last_reset_at'=>time()]);
+    $control->report($nodeA, ['traffic'=>[$b=>[7,0]]]);
+    $send([array_replace($packet, ['id'=>bin2hex(random_bytes(16))])]);
+    $check((int) $table($b)->value('u') === (int) round(7 * $nodeA->effectiveRate()), 'Legacy report counted but stale versioned report excluded');
+    $table($b)->increment('subscription_generation');
+    $legacyBefore = $table($b)->value('u');
+    $control->report($nodeA, ['traffic'=>[$b=>[7,0]]]);
+    $check($table($b)->value('u') === $legacyBefore, 'Legacy fallback ends with period');
+    foreach ([$nodeA, $nodeB] as $runtime) {
+        Illuminate\Support\Facades\Cache::put('speedbox:node:'.$runtime->id.':capabilities', ['subscription-generation-v1'], 600);
+    }
+    foreach (['manual', 'periodic'] as $mode) {
+        foreach ([0, 2] as $generation) {
+            $table($b)->update(['u'=>600,'d'=>0,'expired_at'=>time()+86400*40,'plan_id'=>$plan,'account_group_type'=>'time',
+                'account_reset_traffic_method'=>0,'subscription_generation'=>$generation,'next_reset_at'=>time()-10]);
+            if ($mode === 'manual') app(App\Http\Controllers\Api\Admin\AccountOperationsController::class)->resetTraffic($requestReset, $b);
+            else app(App\Services\SubscriptionTrafficReset::class)->tick();
+            $check((int) $table($b)->value('subscription_generation') === $generation+1, "$mode advances generation");
+            $packet['generation'] = $generation;
+            $packet['id'] = bin2hex(random_bytes(16));
+            $send([$packet]);
+            $check((int) $table($b)->value('u') === 0, "$mode late sample excluded");
+            $table($b)->update(['last_reset_at' => $at-5]);
+            $split = array_replace($packet, ['id'=>bin2hex(random_bytes(16)), 'samples'=>[[$at-10,100,0],[$at,23,0]]]);
+            $send([$split]);
+            $send([$split]);
+            $check((int) $table($b)->value('u') === 46, "$mode post-reset samples before user sync charged exactly once");
+            $table($b)->increment('subscription_generation');
+            $send([array_replace($split, ['generation'=>$generation+1, 'id'=>bin2hex(random_bytes(16))])]);
+            $check((int) $table($b)->value('u') === 46, 'Plan switch never accepts old-generation samples');
+        }
+    }
+    $uid = $makeUser('partition@alpha.com');
+    $nodeA->rate_time_enable = false;
+    $table($uid)->update(['device_limit'=>1, 'transfer_enable'=>128*1024*1024]);
+    $acquire($nodeA,$uid,'192.0.2.11');
+    $first = end($leases)[1];
+    $owners = fn () => DB::table('speedbox_connection_leases')->where('user_id',$uid);
+    $batch = function ($node, $item, $extra=true) use ($controller, $admission) {
+        unset($item['operation']);
+        $req = Illuminate\Http\Request::create('/', 'POST', ['leases'=>[$item], 'continuity'=>$extra]);
+        $req->attributes->set('speedbox_node', $node);
+        return $controller->renewConnectionLeases($req, $admission)->getData(true)['results'][0];
+    };
+    $check(!isset($batch($nodeA,$first,false)['continuity']), 'Legacy node has no extended rights');
+    $grant = $batch($nodeA,$first)['continuity'];
+    $check($grant['bytes'] === 64*1024*1024 && $grant['seconds'] === 300 && $grant['identity'] === hash('sha256',$table($uid)->value('uuid')), 'Bounded account-specific grant');
+    $owners()->update(['expires_at'=>time()-1]);
+    $admission->pruneExpired();
+    $check($owners()->count()===1 && ($status->nodeUserCounts([$nodeA->id])[$nodeA->id]??0)===0,'Seat held without ghost online status');
+    $second = array_replace($first,['source_ip'=>'192.0.2.12','lease_id'=>bin2hex(random_bytes(16))]);
+    $check(!$admission->handle($nodeB,$second)['allowed'],'No IP slot reuse during partition');
+    $acquire($nodeB,$uid,$first['source_ip']);
+    $shared = end($leases)[1];
+    $check($batch($nodeB,$shared)['continuity']['bytes']===32*1024*1024, 'Other node reservations included');
+    $table($uid)->update(['expired_at'=>time()+95]);
+    $check($batch($nodeA,$first)['continuity']['seconds']<=95,'Rejoin before account expiry');
+    $table($uid)->update(['expired_at'=>time()+28]);
+    $short = $batch($nodeA,$first);
+    $check(!isset($short['continuity']) && $short['ttl']<=28,'Short subscription caps response');
+    $table($uid)->update(['expired_at'=>time()+500, 'u'=>128*1024*1024]);
+    $check(!$batch($nodeA,$first)['allowed'],'No permit after quota');
+    $table($uid)->update(['u'=>0, 'banned'=>1]);
+    $check(!$batch($nodeA,$first)['allowed'],'Revocation after reconnect');
+    $table($uid)->update(['banned'=>0]);
+    $owners()->update(['reserved_until'=>time()-1,'expires_at'=>time()-1]);
+    $check(!$batch($nodeA,$first)['allowed'] && $admission->handle($nodeB,$second)['allowed'],'Expired seat reusable, old renew rejected');
+    $heldUser = $makeUser('predecessor@alpha.com');
+    $table($heldUser)->update(['device_limit'=>1]);
+    $acquire($nodeA,$heldUser,'192.0.2.50');
+    $old = end($leases)[1];
+    $check($batch($nodeA,$old)['continuity']['bytes']===256*1024*1024,'Emergency cap');
+    $acquire($nodeA,$heldUser,'192.0.2.50');
+    $replacement = end($leases)[1];
+    $admission->handle($nodeA,array_replace($replacement,['operation'=>'release']));
+    $check(!$batch($nodeA,$old)['allowed'], 'Replaced owner cannot renew');
+    $check(!$admission->handle($nodeB,array_replace($second,['user_id'=>$heldUser]))['allowed'], 'Replacement release cannot free offline slot');
+    $seen = $unknown = [];
+    $status->counts([$heldUser],$unknown,$seen);
+    $check(!isset($seen[$heldUser]),'Guard-only rows do not publish invalid last-seen times');
+    $check($admission->handle($nodeB,array_replace($second,['user_id'=>$heldUser,'source_ip'=>'192.0.2.50']))['allowed'],'Same IP still shared');
+    $offlineUser = $makeUser('offline-policy@alpha.com');
+    $ends = time()+86400;
+    $table($offlineUser)->update(['expired_at'=>$ends,'device_limit'=>1,'speed_limit'=>8]);
+    $policy = fn () => $control->usersFor($nodeA)->firstWhere('id',$offlineUser);
+    $check((int)$policy()->offline_until===$ends && (int)$policy()->speed_limit===8,'Node receives expiry and speed for a user who has never connected');
+    $table($offlineUser)->update(['expired_at'=>null]);
+    $check((int)$policy()->offline_until===0,'No-expiry explicitly advertised');
+    $table($offlineUser)->update(['banned'=>1]);
+    $check($policy()===null, 'Blocked user never enters node snapshot');
+    $table($offlineUser)->update(['banned'=>0,'expired_at'=>time()-1]);
+    $check($policy()===null, 'Expired user never enters node snapshot');
+    $table($offlineUser)->update(['expired_at'=>$ends]);
+    $resume = function ($node, $ips) use ($controller,$admission,$offlineUser) {
+        $items = array_map(fn($ip)=>['user_id'=>$offlineUser,'source_ip'=>$ip,'lease_id'=>bin2hex(random_bytes(32))],$ips);
+        $req = Request::create('/', 'POST', ['leases'=>$items, 'resume'=>true]);
+        $req->attributes->set('speedbox_node',$node);
+        return $controller->renewConnectionLeases($req,$admission)->getData(true)['results'];
+    };
+    $returned = $resume($nodeA,['192.0.2.71','192.0.2.72']);
+    $check($returned[0]['allowed'] && !$returned[1]['allowed'] && !isset($returned[1]['revoked']) && !isset($returned[0]['continuity']),'Reconcile offline IPs against current global device limit');
+    $check($resume($nodeB,['192.0.2.71'])[0]['allowed'] && !$resume($nodeB,['192.0.2.73'])[0]['allowed'],'Global count shared between recovered nodes');
+    $table($offlineUser)->update(['u'=>1099511627776]);
+    $check(($resume($nodeA,['192.0.2.71'])[0]['revoked']??false) && $policy()===null,'Quota applied on recovery');
+    $late = $makeUser('delayed@alpha.com');
+    $table($late)->update(['transfer_enable'=>128*1024*1024]);
+    $history = [];
+    for ($hour=28;$hour>=1;$hour--) {
+        $history[] = ['id'=>bin2hex(random_bytes(16)), 'user_id'=>$late, 'generation'=>0,
+            'captured_at'=>time()-3600*$hour, 'u'=>16*1024*1024, 'd'=>32*1024*1024];
+    }
+    $send($history);
+    $send(array_reverse($history));
+    $check((int)$table($late)->value('u')===28*16*1024*1024 && (int)$table($late)->value('d')===28*32*1024*1024,
+        '28 hours above quota still charged exactly once');
+    $check(!$control->usersFor($nodeA)->firstWhere('id',$late),'Recovered node list excludes depleted accounts');
+
+    // Use V2Ray's real report endpoint as the reference for the same increments
+    // from a managed account, including a second device and a Tehran midnight.
+    $reference = $makeUser('reference@alpha.com');
+    $managed = $makeUser('managed@alpha.com');
+    $table($managed)->update(['service_type'=>'outline', 'u'=>1234, 'd'=>5678]);
+    $midnight = strtotime('today midnight Asia/Tehran');
+    $before = $midnight - 1;
+    $events = [];
+    foreach ([[$before,10,20], [$before,5,9], [$midnight,0,100], [$midnight,7,4]] as [$at,$up,$down]) {
+        $events[] = ['id'=>bin2hex(random_bytes(16)), 'user_id'=>$reference, 'generation'=>0,
+            'captured_at'=>$at, 'u'=>$up, 'd'=>$down];
+    }
+    $send($events);
+    $send($events);
+    // Seed counters that predate the update. Do not turn them into today's usage.
+    $second = $makeUser('unrelated@beta.com');
+    $instance = App\Models\OutlineInstance::create(['name'=>'Traffic fixture', 'owner_id'=>bin2hex(random_bytes(16)),
+        'managed_server_id'=>1, 'endpoint_host'=>'outline.example.test', 'port'=>8388]);
+    foreach ([$managed, $second] as $uid) $table($uid)->update(['service_type'=>'outline', 'outline_instance_id'=>$instance->id]);
+    $keys = [];
+    foreach ([[$managed,1,1234,5678], [$managed,2,0,0], [$second,1,0,0]] as [$uid,$device,$up,$down]) {
+        $keys[] = $key = bin2hex(random_bytes(16));
+        App\Models\OutlineProfile::create(['user_id'=>$uid, 'instance_id'=>$instance->id, 'device'=>$device,
+            'identity'=>$key, 'secret'=>bin2hex(random_bytes(24)), 'uploaded'=>$up, 'downloaded'=>$down]);
+    }
+    $outline = app(App\Services\OutlineService::class);
+    $ingest = new ReflectionMethod($outline, 'ingest');
+    $write = function (int $at, int $up, int $down, int $otherUp) use ($outline, $instance, $keys, $ingest) {
+        Illuminate\Support\Carbon::setTestNow(Illuminate\Support\Carbon::createFromTimestamp($at));
+        try {
+            $metrics = [$keys[0]=>['up'=>1234+$up, 'down'=>5678+$down], $keys[1]=>['up'=>5, 'down'=>9],
+                $keys[2]=>['up'=>$otherUp, 'down'=>10]];
+            $ingest->invoke($outline, $instance, $metrics);
+            $ingest->invoke($outline, $instance, $metrics);
+        } finally {
+            Illuminate\Support\Carbon::setTestNow();
+        }
+    };
+    $write($before, 10, 20, 800);
+    $write($midnight, 10, 120, 1600);
+    $write($midnight, 17, 124, 2400);
+    DB::beginTransaction();
+    $write($midnight, 500, 500, 3200);
+    DB::rollBack();
+    $check((int)$table($managed)->value('u')===1234+22 && (int)$table($managed)->value('d')===5678+133,
+        'Outline quota only advances once, previous balance intact');
+    $check((int)DB::table('v2_stat_user')->where('user_id',$second)->sum('u')===2400, 'Batch increments isolated per user');
+    $details = function ($actor, $email, $page=1) use ($adminOwner) {
+        $req = Request::create('/users/traffic-records','GET',compact('email','page')+['per_page'=>1]);
+        $req->setUserResolver(fn()=>$actor);
+        $controller = $actor === $adminOwner ? app(App\Http\Controllers\Api\Admin\UserAdminController::class)
+            : app(App\Http\Controllers\Api\PanelController::class);
+        return $controller->trafficRecords($req);
+    };
+    foreach ([1=>[$midnight,7,104], 2=>[$before,15,29]] as $page=>[$at,$up,$down]) {
+        $expected = $json($details($adminOwner,'reference@alpha.com',$page));
+        $row = $expected['data'][0];
+        $check($row['day']===date('Y-m-d',$at) && (int)$row['upload']===$up && (int)$row['download']===$down
+            && (int)$row['total']===$up+$down && $expected['meta']['total']===2, 'V2Ray reference by Tehran day');
+        foreach ([$adminOwner,$owner] as $actor) {
+            $check($json($details($actor,'managed@alpha.com',$page))===$expected, 'Managed traffic matches V2Ray page exactly');
+        }
+    }
+    $check($details($other,'managed@alpha.com')->getStatusCode()===403, 'Traffic ownership enforced');
+
     echo 'ONLINE PRESENCE OK: '.$checks.' checks; '.($mysql?'real MySQL disposable database':'SQLite :memory: fixture').PHP_EOL;
 
 } catch (Throwable $error) {

@@ -23,9 +23,9 @@ for (const role of ['admin', 'representative']) {
   const flush=async()=>{for(let i=0;i<12;i++){await Promise.resolve();await ui.Vue.nextTick();}};
   await flush();
   for (const kind of ['renew','topup']) for (const scenario of ['success','post-error','read-error','wrong-id','changed-modal','busy']) {
-    const modal={id:11,email:fresh.email,d:900,transfer_enable:10,expired_at:1,account_tariff_group_id:7,account_group_type:'time',account_is_volume:0};
+    const modal={id:11,email:fresh.email,d:900,transfer_enable:10,expired_at:1,account_tariff_group_id:7,account_group_type:'time',account_is_volume:0,renewal_plan_methods:{7:{'1m':false}}};
     Object.assign(state.viewUserData,modal);state.users=[{...modal}];state.tokenHit=[{...modal}];
-    state.showViewUser=true;state.tariffPlanGroups=[{id:7,name:'Tariff',group_type:'time',enable:1}];state.selectedTariffGroupId=7;
+    state.showViewUser=true;state.tariffPlanGroups=[{id:7,name:'Tariff',group_type:'time',enable:1,plan_enabled:{'1m':true}}];state.selectedTariffGroupId=7;
     state.extendChoice='1m';state.topupGB=3;
     const posts=[],reads=[],toasts=ui.useToast().toasts;toasts.splice(0);
     let release;const pause=new Promise(done=>{release=done});

@@ -74,10 +74,10 @@ class ProxyServer extends Model
         return $this->parent_id ? ($this->parent ?? $this) : $this;
     }
 
-    public function effectiveRate(): float
+    public function effectiveRate(?int $at = null): float
     {
         $node = $this->runtimeNode();
-        $time = now()->format('H:i');
+        $time = $at === null ? now()->format('H:i') : date('H:i', $at);
         if ($node->rate_time_enable) {
             foreach ($node->rate_time_ranges ?? [] as $range) {
                 if ($time >= ($range['start'] ?? '00:00') && $time <= ($range['end'] ?? '23:59')) return max(0, (float) ($range['rate'] ?? $node->rate));

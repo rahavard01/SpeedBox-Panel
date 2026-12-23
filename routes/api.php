@@ -11,6 +11,9 @@ use App\Http\Controllers\Api\SettingController;
 use App\Http\Middleware\CheckUserBanned;
 use App\Http\Controllers\Api\TariffsController;
 use App\Http\Controllers\Api\WalletController;
+use App\Http\Controllers\Api\StoreController;
+use App\Http\Controllers\Api\GrowthController;
+use App\Http\Controllers\Api\PartnerCampaignController;
 use App\Http\Controllers\Api\Admin\WalletAdminController;
 use App\Http\Controllers\Api\TelegramWebhookController;
 use App\Http\Controllers\Api\BillingController;
@@ -118,6 +121,13 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
     Route::get('/user/panel', [PanelController::class, 'getProfile']);
     Route::get('/user/wallet', [PanelController::class, 'getWallet']);
     Route::get('/users', [PanelController::class, 'listUsers']);
+    Route::get('/users/{id}/outline', [\App\Http\Controllers\Api\OutlineAccountController::class, 'show'])->whereNumber('id');
+    Route::get('/users/{id}/ipsec', [\App\Http\Controllers\Api\IpsecAccountController::class, 'show'])->whereNumber('id');
+    Route::post('/users/{id}/ipsec/password', [\App\Http\Controllers\Api\IpsecAccountController::class, 'rotate'])->whereNumber('id')->middleware('throttle:10,1');
+    Route::get('/users/{id}/smart-dns', [\App\Http\Controllers\Api\SmartDnsAccountController::class, 'show'])->whereNumber('id');
+    Route::get('/users/{id}/openvpn', [\App\Http\Controllers\Api\OpenVpnAccountController::class, 'index'])->whereNumber('id');
+    Route::get('/users/{id}/openvpn/{profile}', [\App\Http\Controllers\Api\OpenVpnAccountController::class, 'download'])->whereNumber(['id','profile']);
+    Route::post('/users/{id}/openvpn/{profile}/rotate', [\App\Http\Controllers\Api\OpenVpnAccountController::class, 'rotate'])->whereNumber(['id','profile'])->middleware('throttle:10,1');
     Route::get('/users/{id}/anyconnect', [\App\Http\Controllers\Api\AnyConnectAccountController::class, 'show'])->whereNumber('id');
     Route::post('/users/{id}/anyconnect/password', [\App\Http\Controllers\Api\AnyConnectAccountController::class, 'rotate'])->whereNumber('id')->middleware('throttle:10,1');
     Route::get('/users/{id}/wireguard', [\App\Http\Controllers\Api\WireGuardAccountController::class,'index'])->whereNumber('id');
@@ -131,6 +141,7 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
     Route::get('/panel/plans', [V2UserController::class, 'plans']);
     Route::post('/panel/users/create', [V2UserController::class, 'create']);
     Route::get('/users/by-email', [PanelController::class, 'findByEmail']);
+    Route::get('/users/presence', [\App\Http\Controllers\Api\PartnerAccountReadController::class, 'presence'])->middleware('throttle:30,1');
     Route::post('/users/online', [\App\Http\Controllers\Api\PartnerAccountReadController::class, 'online']);
     Route::get('/users/{id}/details', [\App\Http\Controllers\Api\PartnerAccountReadController::class, 'details'])->whereNumber('id');
     Route::get('/users/{id}/reset-history', [\App\Http\Controllers\Api\PartnerAccountReadController::class, 'resetHistory'])->whereNumber('id');
@@ -156,8 +167,54 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
     Route::post('/tickets/{id}/reply', [SupportTicketController::class, 'reply'])->whereNumber('id');
     Route::post('/tickets/{id}/close', [SupportTicketController::class, 'close'])->whereNumber('id');
 
+    Route::prefix('store')->controller(StoreController::class)->group(function () {
+        Route::get('/', 'index');
+        Route::get('/tariffs', 'tariffs');
+        Route::get('/prices', 'prices');
+        Route::patch('/prices', 'toggle');
+        Route::get('/orders', 'orders');
+        Route::post('/buy', 'buy')->middleware('throttle:20,1');
+        Route::post('/orders/{id}/reveal', 'reveal')->whereNumber('id')->middleware('throttle:30,1');
+        Route::post('/orders/{id}/support', 'support')->whereNumber('id')->middleware('throttle:20,1');
+        Route::post('/orders/{id}/action', 'action')->whereNumber('id')->middleware('throttle:20,1');
+        Route::patch('/orders/{id}/note', 'note')->whereNumber('id');
+        Route::middleware('can:admin')->group(function () {
+            Route::get('/exchange-rate', 'exchangeRate')->middleware('throttle:20,1');
+            Route::post('/products', 'product');
+            Route::patch('/products/order', 'sort');
+            Route::patch('/products/{id}/status', 'status')->whereNumber('id');
+            Route::delete('/products/{id}', 'remove')->whereNumber('id');
+            Route::post('/products/{id}/units', 'units')->whereNumber('id')->middleware('throttle:20,1');
+        });
+    });
+    Route::get('/partner-campaigns', [PartnerCampaignController::class, 'mine']);
+    Route::post('/partner-campaigns/seen', [PartnerCampaignController::class, 'seen']);
+    Route::get('/growth-tools', [\App\Http\Controllers\Api\GrowthToolsController::class, 'options']);
+    Route::controller(\App\Http\Controllers\Api\SubscriptionThemeController::class)->prefix('subscription-theme')->group(function () {
+        Route::get('/', 'show');
+        Route::put('/', 'update')->middleware('throttle:20,1');
+        Route::get('/preview/{theme}', 'preview')->middleware('throttle:60,1');
+    });
+
+    Route::get('/growth-tools/{kind}', [\App\Http\Controllers\Api\GrowthToolsController::class, 'show'])->middleware('throttle:45,1');
+    Route::post('/growth-tools/{kind}', [\App\Http\Controllers\Api\GrowthToolsController::class, 'save'])->middleware('throttle:20,1');
+    Route::get('/growth', [GrowthController::class, 'index']);
+    Route::post('/growth', [GrowthController::class, 'save']);
+    Route::get('/growth/report', [GrowthController::class, 'partnerReport']);
+    Route::get('/growth/{id}/results', [GrowthController::class, 'results'])->whereNumber('id');
+    Route::post('/growth/{id}/results', [GrowthController::class, 'decide'])->whereNumber('id');
+    Route::delete('/growth/{id}', [GrowthController::class, 'remove'])->whereNumber('id');
+    Route::patch('/growth/{id}', [GrowthController::class, 'toggle'])->whereNumber('id');
+    Route::get('/user-bot/campaign-access', [\App\Http\Controllers\Api\UserBotOfferController::class, 'access']);
+    Route::get('/user-bot/offers', [\App\Http\Controllers\Api\UserBotOfferController::class, 'index']);
+    Route::post('/user-bot/offers', [\App\Http\Controllers\Api\UserBotOfferController::class, 'save']);
+    Route::put('/user-bot/offers/{offerId}', [\App\Http\Controllers\Api\UserBotOfferController::class, 'save'])->whereNumber('offerId');
+    Route::patch('/user-bot/offers/{offerId}/toggle', [\App\Http\Controllers\Api\UserBotOfferController::class, 'toggle'])->whereNumber('offerId');
+    Route::delete('/user-bot/offers/{offerId}', [\App\Http\Controllers\Api\UserBotOfferController::class, 'remove'])->whereNumber('offerId');
     Route::get('/user-bot/settings', [UserBotSettingsController::class, 'show']);
     Route::put('/user-bot/settings', [UserBotSettingsController::class, 'update']);
+    Route::get('/user-bot/connection-guides', [UserBotSettingsController::class, 'connectionGuides']);
+    Route::put('/user-bot/connection-guides/{service}', [UserBotSettingsController::class, 'updateConnectionGuides']);
     Route::patch('/user-bot/settings/toggle', [UserBotSettingsController::class, 'toggleSetting']);
     Route::patch('/user-bot/settings/plans/{planKey}/toggle', [UserBotSettingsController::class, 'togglePlan']);    
     Route::post('/user-bot/set-webhook', [UserBotSettingsController::class, 'setWebhook']);
@@ -198,6 +255,7 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
         [UserBotSmsDeviceController::class, 'disconnect']
     )->whereNumber('deviceId');  
 
+    Route::get('/user-bot/broadcast/status', [BotBroadcastController::class, 'userStatus']);
     Route::post('/user-bot/broadcast', [BotBroadcastController::class, 'userBot']);
 
     // لیست نمایندگان من (approved | pending | rejected | all)
@@ -315,6 +373,13 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
         Route::put('/payment-settings', [PaymentSettingsAdminController::class, 'update']);
 
         // --- Commission Settings Admin ---
+        Route::get('/partner-campaigns', [PartnerCampaignController::class, 'index']);
+        Route::get('/partner-campaigns/report', [PartnerCampaignController::class, 'report']);
+        Route::post('/partner-campaigns/{id}/pay', [PartnerCampaignController::class, 'pay'])->whereNumber('id');
+        Route::post('/partner-campaigns', [PartnerCampaignController::class, 'save']);
+        Route::match(['patch','delete'], '/partner-campaigns/{id}', [PartnerCampaignController::class, 'save'])->whereNumber('id');
+
+        Route::get('/growth/report', [GrowthController::class, 'report']);
         Route::get('/commission-settings', [CommissionAdminController::class, 'index']);
         Route::put('/commission-settings', [CommissionAdminController::class, 'update']);
 
@@ -338,6 +403,72 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
 
         // === Unified infrastructure: managed servers, machines and nodes ===
         Route::prefix('infrastructure')->group(function () {
+            Route::controller(\App\Http\Controllers\Api\Admin\InfrastructureCopyController::class)->group(function () {
+                Route::post('/certificate/{kind}/{id}', 'manual')->whereNumber('id')
+                    ->whereIn('kind', ['anyconnect','ipsec','smartdns','node','tunnel']);
+                Route::post('/copy/server/{id}/{field}', 'copy')->whereNumber('id')
+                    ->whereIn('field', ['password','private_key','private_key_passphrase'])
+                    ->middleware('throttle:30,1');
+            });
+            Route::prefix('/ipsec')->controller(\App\Http\Controllers\Api\Admin\IpsecController::class)->group(function () {
+                Route::get('/', 'index');
+                Route::post('/', 'save');
+                Route::put('/{instance}', 'save')->whereNumber('instance');
+                Route::get('/{instance}/operations', 'operations')->whereNumber('instance');
+                Route::post('/{instance}/actions', 'action')->whereNumber('instance');
+                Route::delete('/{instance}', 'destroy')->whereNumber('instance');
+            });
+            Route::prefix('/smartdns')->controller(\App\Http\Controllers\Api\Admin\SmartDnsController::class)->group(function () {
+                Route::get('/', 'index');
+                Route::get('/servers/{server}/address', 'serverAddress')->whereNumber('server');
+                Route::post('/', 'save');
+                Route::put('/{instance}', 'save')->whereNumber('instance');
+                Route::get('/{instance}/operations', 'operations')->whereNumber('instance');
+                Route::post('/{instance}/actions', 'action')->whereNumber('instance');
+                Route::delete('/{instance}', 'destroy')->whereNumber('instance');
+            });
+            Route::prefix('/smartdns-lab')->controller(\App\Http\Controllers\Api\Admin\SmartDnsLabController::class)->group(function () {
+                Route::get('/', 'state');
+                Route::get('/knowledge', 'knowledge');
+                Route::get('/inventory', 'inventory');
+                Route::post('/knowledge/artifacts', 'archiveKnowledge')->middleware('throttle:15,1');
+                Route::get('/knowledge/drafts/{digest}', 'draft')->where('digest', '[a-f0-9]{64}');
+                Route::post('/knowledge/drafts', 'stageKnowledge');
+                Route::post('/knowledge/{digest}/publish', 'publishKnowledge')->where('digest', '[a-f0-9]{64}');
+                Route::get('/engine/{service}', 'engine')->whereNumber('service');
+                Route::get('/connection/{service}', 'connection')->whereNumber('service')->middleware('throttle:20,1');
+                Route::get('/subscriptions/{service}', 'subscriptions')->whereNumber('service');
+                Route::post('/comparisons', 'compare');
+                Route::post('/comparisons/{id}/windows/{window}', 'window')->where('id', '[a-f0-9]{32}')->where('window', '[1-2]');
+                Route::delete('/comparisons/{id}', 'stopComparison')->where('id', '[a-f0-9]{32}');
+                Route::put('/controls/{service}', 'controls')->whereNumber('service');
+                Route::post('/proxy', 'armProxy');
+                Route::get('/proxy/{service}', 'proxyStatus')->whereNumber('service');
+                Route::delete('/proxy/{service}', 'stopProxy')->whereNumber('service');
+                Route::post('/sessions', 'start');
+                Route::patch('/sessions/{session}', 'phase')->where('session', '[a-f0-9]{32}');
+                Route::get('/sessions/{session}', 'report')->where('session', '[a-f0-9]{32}');
+                Route::post('/sessions/{session}/domains', 'rememberDomain')->where('session', '[a-f0-9]{32}');
+                Route::delete('/sessions/{session}', 'stop')->where('session', '[a-f0-9]{32}');
+                Route::post('/sessions/{session}/observations', 'observe')->where('session', '[a-f0-9]{32}');
+                Route::post('/rules', 'propose');
+                Route::post('/rules/{rule}/review', 'review')->whereNumber('rule');
+                Route::post('/versions/{version}/rollback', 'rollback')->whereNumber('version');
+            });
+            Route::prefix('/outline')->controller(\App\Http\Controllers\Api\Admin\OutlineController::class)->group(function () {
+                Route::get('/', 'index');
+                Route::post('/', 'save');
+                Route::put('/{instance}', 'save')->whereNumber('instance');
+                Route::get('/{instance}/operations', 'operations')->whereNumber('instance');
+                Route::post('/{instance}/actions', 'action')->whereNumber('instance');
+                Route::delete('/{instance}', 'destroy')->whereNumber('instance');
+            });
+            Route::get('/openvpn',[\App\Http\Controllers\Api\Admin\OpenVpnController::class,'index']);
+            Route::post('/openvpn',[\App\Http\Controllers\Api\Admin\OpenVpnController::class,'save']);
+            Route::put('/openvpn/{instance}',[\App\Http\Controllers\Api\Admin\OpenVpnController::class,'save'])->whereNumber('instance');
+            Route::get('/openvpn/{instance}/operations',[\App\Http\Controllers\Api\Admin\OpenVpnController::class,'operations'])->whereNumber('instance');
+            Route::post('/openvpn/{instance}/actions',[\App\Http\Controllers\Api\Admin\OpenVpnController::class,'action'])->whereNumber('instance');
+            Route::delete('/openvpn/{instance}',[\App\Http\Controllers\Api\Admin\OpenVpnController::class,'destroy'])->whereNumber('instance');
             Route::get('/anyconnect', [\App\Http\Controllers\Api\Admin\AnyConnectController::class, 'index']);
             Route::post('/anyconnect', [\App\Http\Controllers\Api\Admin\AnyConnectController::class, 'store']);
             Route::put('/anyconnect/{instance}', [\App\Http\Controllers\Api\Admin\AnyConnectController::class, 'update'])->whereNumber('instance');
@@ -478,6 +609,12 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
         Route::post  ('/tutorials',      [TutorialAdminController::class, 'store']);
         Route::patch ('/tutorials/{id}', [TutorialAdminController::class, 'update'])->whereNumber('id');
         Route::delete('/tutorials/{id}', [TutorialAdminController::class, 'destroy'])->whereNumber('id');
+        Route::get('/subscription-guides', [\App\Http\Controllers\Api\Admin\SubscriptionGuideController::class, 'index']);
+        Route::put('/subscription-guides/{service}/{platform}', [\App\Http\Controllers\Api\Admin\SubscriptionGuideController::class, 'update']);
+        Route::patch('/subscription-guides/{service}/{platform}/visibility', [\App\Http\Controllers\Api\Admin\SubscriptionGuideController::class, 'visibility']);
+        Route::delete('/subscription-guides/{service}/{platform}', [\App\Http\Controllers\Api\Admin\SubscriptionGuideController::class, 'destroy']);
+        Route::get('/user-bot/connection-guides', [UserBotSettingsController::class, 'defaultConnectionGuides']);
+        Route::put('/user-bot/connection-guides/{service}', [UserBotSettingsController::class, 'updateDefaultConnectionGuides']);
 
         // === Partners (Admin) ===
         Route::get('/partners/account-statistics', \App\Http\Controllers\Api\Admin\PartnerAccountStatisticsController::class);
@@ -495,10 +632,12 @@ Route::middleware(['auth:sanctum', CheckTokenExpiration::class, CheckUserBanned:
         Route::post('/bot/set-webhook',    [BotAdminController::class, 'setWebhook']);
         Route::post('/bot/remove-webhook', [BotAdminController::class, 'removeWebhook']);
         Route::get('/bot/status', [BotAdminController::class, 'status']);
+        Route::get('/bot/broadcast/status', [BotBroadcastController::class, 'partnersStatus']);
         Route::post('/bot/broadcast', [BotBroadcastController::class, 'partnersBot']);
         
         // === Billing (Admin) — فهرست همه‌ی صورتحساب‌ها برای پنل ادمین ===
         Route::get('/transactions', [BillingController::class, 'all']);
+        Route::get('/transactions/panel-codes', [BillingController::class, 'panelCodes']);
         // === Dashboard (Admin) 
         Route::get('/dashboard/cards', [DashboardAdminController::class, 'cards']);
         Route::get('/dashboard/details', [DashboardAdminController::class, 'details']);
@@ -515,3 +654,5 @@ Route::get('/auth/validate-link', [AuthLinkController::class, 'validateLink']);
 
 
 
+
+Route::post('/openvpn/runtime/{node}', [\App\Http\Controllers\Api\OpenVpnRuntimeController::class, 'report'])->whereNumber('node');

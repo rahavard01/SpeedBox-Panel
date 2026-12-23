@@ -1,0 +1,90 @@
+.userbot-broadcast-card .speedbox-broadcast-report {
+  box-sizing: border-box;
+  margin-block-start: 14px;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid rgba(0, 180, 255, .26);
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(60, 157, 216, .13), rgba(14, 19, 27, .24));
+  color: #f1f5fa;
+  text-align: start;
+  line-height: 1.6;
+}
+
+.speedbox-broadcast-header,
+.speedbox-broadcast-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.speedbox-broadcast-status {
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  font-size: .8em;
+  font-weight: 700;
+  color: #bbdfff;
+  background: rgba(70, 153, 236, .1);
+}
+
+.speedbox-broadcast-status[data-state="finished"] {
+  color: #a8ecd0;
+  background: rgba(50, 159, 120, .13);
+}
+
+.speedbox-broadcast-dates {
+  margin-block-start: 7px;
+  color: #cad3dc;
+  font-size: .82em;
+}
+
+.speedbox-broadcast-date {
+  display: inline-flex;
+  direction: rtl;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
+}
+
+@media (max-width: 767px) {
+  .speedbox-broadcast-dates { margin-block-start: 12px; row-gap: 8px; }
+}
+
+.speedbox-broadcast-result {
+  margin-block-start: 8px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.speedbox-broadcast-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.speedbox-broadcast-metrics > div {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid rgba(210, 230, 248, .17);
+  border-radius: 8px;
+  background: rgba(8, 14, 22, .22);
+}
+
+.speedbox-broadcast-metrics dt { color: #d4dce5; font-size: .85em; }
+.speedbox-broadcast-metrics dd { margin: 2px 0 0; font-weight: 700; }
+.speedbox-broadcast-metrics [data-metric="sent"] dd { color: #a8ecd0; }
+.speedbox-broadcast-metrics [data-metric="failed"] dd { color: #ffc0c6; }
+.speedbox-broadcast-metrics [data-metric="uncertain"] dd { color: #ffe1a1; }
+
+@media (max-width: 600px) {
+  .speedbox-broadcast-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.userbot-broadcast-actions button[inert] {
+  opacity: .55;
+  cursor: not-allowed;
+}

@@ -93,6 +93,7 @@ Schema::create('panel_tariff_groups', function ($t) {
     $t->boolean('is_default'); $t->integer('sort_order')->default(0);
 });
 (require $root . '/database/migrations/2026_11_16_000001_add_independent_wireguard.php')->up();
+(require $root . '/database/migrations/2026_12_03_000001_add_wireguard_peer_activity.php')->up();
 $gb = 1073741824;
 DB::table('v2_plan')->insert(['id' => 1, 'reset_traffic_method' => 2]);
 DB::table('v2_user')->insert(['id' => 1, 'token' => str_repeat('a', 32), 'uuid' => '11111111-1111-4111-8111-111111111111',

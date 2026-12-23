@@ -5,6 +5,8 @@ namespace App\Jobs;
 use App\Services\AnyConnectService;
 use Illuminate\Contracts\Queue\{ShouldBeUnique, ShouldQueue};
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 final class PollAnyConnectOnline implements ShouldQueue, ShouldBeUnique
 {
@@ -23,6 +25,10 @@ final class PollAnyConnectOnline implements ShouldQueue, ShouldBeUnique
 
     public function handle(AnyConnectService $service): void
     {
-        $service->refreshOnline($this->instanceId);
+        try {
+            $service->refreshOnline($this->instanceId);
+        } catch (Throwable $error) {
+            if (Cache::add('anyconnect:online-error:'.$this->instanceId, true, 300)) report($error);
+        }
     }
 }

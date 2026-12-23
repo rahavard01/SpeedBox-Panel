@@ -2,6 +2,9 @@
 """Owned, native WireGuard site-to-site UDP path. No existing carrier is used."""
 import base64, fcntl, ipaddress, json, os, pathlib, re, shlex, shutil, subprocess, sys, time
 BASE=pathlib.Path('/var/lib/speedbox-wireguard-site')
+CONF = pathlib.Path('/etc/wireguard')
+FORWARDING = pathlib.Path('/proc/sys/net/ipv4/ip_forward')
+SYSCTL = pathlib.Path('/etc/sysctl.d/90-speedbox-wireguard.conf')
 SELF='/opt/speedbox-wireguard/site.py'
 def run(*args,data=None,check=True):
     p=subprocess.run(args,input=data,text=True,capture_output=True,timeout=240)
@@ -79,6 +82,18 @@ def port_in_rule(line,port):
             if all(v.isdigit() for v in ends) and int(ends[0])<=port<=int(ends[-1]):return True
     return False
 
+def configuration(p):
+    local,peer=addresses(p);host=p['foreign_host'];host='['+host+']' if ':' in host else host
+    text='[Interface]\nPrivateKey = '+p['private_key']+'\nAddress = '+local+'/30\nListenPort = '+str(p['port'])+'\nMTU = 1380\nTable = off\n'
+    text+='PostUp = /usr/bin/python3 '+SELF+' routes %i up\nPostDown = /usr/bin/python3 '+SELF+' routes %i down\n\n[Peer]\nPublicKey = '+p['peer_key']+'\nPresharedKey = '+p['preshared_key']+'\nAllowedIPs = '+peer+'/32\n'
+    if p['side']=='iran':text+='Endpoint = '+host+':'+str(p['port'])+'\nPersistentKeepalive = 25\n'
+    return text
+
+def running(unit):
+    state = run('systemctl','show','-p','ActiveState','-p','UnitFileState',unit,check=False).splitlines()
+    return 'ActiveState=active' in state and 'UnitFileState=enabled' in state
+
+
 def control(request):
     p=validate(request['policy']);path=metadata(p['interface']);folder=path.parent
     if BASE.is_symlink() or folder.is_symlink():raise RuntimeError('symlinks forbidden')
@@ -93,7 +108,7 @@ def control(request):
         return answer
     if action not in ['apply','disable','remove']:raise ValueError('invalid action')
     if action=='remove' and not folder.exists():
-        conf=pathlib.Path('/etc/wireguard')/(p['interface']+'.conf')
+        conf=CONF/(p['interface']+'.conf')
         if conf.exists() or run('ip','link','show',p['interface'],check=False):raise RuntimeError('unowned interface or configuration exists')
         if run('systemctl','is-active','wg-quick@'+p['interface'],check=False) in ['active','activating','deactivating'] or run('systemctl','is-enabled','wg-quick@'+p['interface'],check=False)=='enabled':raise RuntimeError('unowned service exists')
         return {'removed':True}
@@ -104,10 +119,11 @@ def control(request):
         old=json.loads(path.read_text()) if path.exists() else None
         unit='wg-quick@'+p['interface']
         if old and (old['owner_id']!=p['owner_id'] or old['side']!=p['side']):raise RuntimeError('unowned path')
+        actual = None
         if old and shutil.which('wg'):
             actual=run('wg','show',p['interface'],'public-key',check=False)
             if actual and actual!=old['public_key']:raise RuntimeError('interface ownership key mismatch')
-        conf=pathlib.Path('/etc/wireguard')/(p['interface']+'.conf')
+        conf=CONF/(p['interface']+'.conf')
         if not old and (conf.exists() or run('ip','link','show',p['interface'],check=False)):raise RuntimeError('unowned interface or configuration exists')
         if action=='remove':
             if not old:raise RuntimeError('ownership metadata missing')
@@ -132,6 +148,17 @@ def control(request):
             if old:
                 run('systemctl','disable','--now',unit,check=False);routes(old,False)
             return {'disabled':True}
+        text = configuration(p)
+        if conf.is_symlink():
+            raise RuntimeError('symlinks forbidden')
+        changed = old != p or not conf.is_file() or conf.read_text() != text
+        forwarding = 'net.ipv4.ip_forward=1\n'
+        if (not changed and actual == p['public_key'] and running(unit)
+                and FORWARDING.read_text().strip() == '1'
+                and SYSCTL.is_file() and SYSCTL.read_text() == forwarding):
+            # Still repair missing forwarding rules, including after a firewall reload.
+            routes(p, True)
+            return status(p)
         if p['network'] not in available(p,[p['network']]):raise RuntimeError('site network overlaps an existing route')
         if not old:
             for port in [p['port']]+([p['client_port']] if p['side']=='iran' else []):
@@ -146,17 +173,14 @@ def control(request):
                 if 'speedbox-'+p['interface'] not in line and port_in_rule(line,p['client_port']):raise RuntimeError('client UDP port already has another forwarding rule')
         # Check key correspondence before replacing any owned configuration.
         if run('wg','pubkey',data=p['private_key']+'\n')!=p['public_key']:raise ValueError('key mismatch')
-        changed=old!=p
         if changed and old:run('systemctl','stop',unit)
         if changed:
-            local,peer=addresses(p);host=p['foreign_host'];host='['+host+']' if ':' in host else host
-            text='[Interface]\nPrivateKey = '+p['private_key']+'\nAddress = '+local+'/30\nListenPort = '+str(p['port'])+'\nMTU = 1380\nTable = off\n'
-            text+='PostUp = /usr/bin/python3 '+SELF+' routes %i up\nPostDown = /usr/bin/python3 '+SELF+' routes %i down\n\n[Peer]\nPublicKey = '+p['peer_key']+'\nPresharedKey = '+p['preshared_key']+'\nAllowedIPs = '+peer+'/32\n'
-            if p['side']=='iran':text+='Endpoint = '+host+':'+str(p['port'])+'\nPersistentKeepalive = 25\n'
             conf.parent.mkdir(mode=0o700,exist_ok=True);atomic(path,p)
             temp=conf.with_suffix('.tmp');temp.write_text(text);temp.chmod(0o600);os.replace(temp,conf)
-        pathlib.Path('/etc/sysctl.d/90-speedbox-wireguard.conf').write_text('net.ipv4.ip_forward=1\n')
-        run('sysctl','-w','net.ipv4.ip_forward=1')
+        if not SYSCTL.is_file() or SYSCTL.read_text() != forwarding:
+            SYSCTL.write_text(forwarding)
+        if FORWARDING.read_text().strip() != '1':
+            run('sysctl','-w','net.ipv4.ip_forward=1')
         run('systemctl','enable','--now',unit)
         routes(p,True)
         return status(p)

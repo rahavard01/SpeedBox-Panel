@@ -216,6 +216,7 @@ class DashboardAdminController extends Controller
         $data = $request->validate([
             'metric' => ['required', 'in:deposits,new_users,renewals'],
             'period' => ['required', 'in:today,current_month'],
+            'panel_code' => ['nullable', 'string', 'max:50'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
@@ -231,6 +232,7 @@ class DashboardAdminController extends Controller
             ->leftJoin('panel_users as p', 'p.id', '=', 't.panel_user_id')
             ->whereIn('t.type', $types)
             ->where('t.status', 'success')
+            ->when(($data['panel_code'] ?? '') !== '', fn ($query) => $query->where('p.code', $data['panel_code']))
             ->tap(fn ($q) => \App\Services\SubscriptionReservationStatistics::excludeCancelled($q, 't.id'))
             ->whereBetween('t.created_at', [
                 $from->format('Y-m-d H:i:s'),
@@ -324,6 +326,7 @@ class DashboardAdminController extends Controller
                 'last_page' => $lastPage,
                 'per_page' => $perPage,
                 'total' => $total,
+                'total_amount' => $data['metric'] === 'deposits' ? (int) $items->sum('amount') : null,
             ],
         ]);
     }
@@ -333,6 +336,7 @@ class DashboardAdminController extends Controller
         $data = $request->validate([
             'metric' => ['required', 'in:deposits,new_users,renewals'],
             'months' => ['nullable', 'integer', 'min:1', 'max:24'],
+            'panel_code' => ['nullable', 'string', 'max:50'],
         ]);
 
         $months = (int) ($data['months'] ?? 12);
@@ -368,6 +372,8 @@ class DashboardAdminController extends Controller
 
         $earliest = collect($ranges)->last()['start'];
         $transactions = DB::table('panel_transactions')
+            ->when(($data['panel_code'] ?? '') !== '', fn ($query) => $query->whereIn('panel_user_id',
+                DB::table('panel_users')->select('id')->where('code', $data['panel_code'])))
             ->whereIn('type', $types)
             ->where('status', 'success')
             ->tap(fn ($q) => \App\Services\SubscriptionReservationStatistics::excludeCancelled($q))

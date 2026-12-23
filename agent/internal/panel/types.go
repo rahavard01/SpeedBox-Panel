@@ -26,7 +26,10 @@ func (s *StringOrArray) UnmarshalJSON(data []byte) error {
 
 // HandshakeResponse is the response from POST /api/v2/server/handshake
 type HandshakeResponse struct {
-	ConnectionLimits struct {
+	OfflinePolicyVersion int `json:"offline_policy_version"`
+	ContinuityVersion    int `json:"continuity_version"`
+	TrafficReceipt       int `json:"traffic_receipt"`
+	ConnectionLimits     struct {
 		Enabled    bool `json:"enabled"`
 		RenewBatch struct {
 			Version  int `json:"version"`
@@ -268,6 +271,7 @@ type User struct {
 	SpeedLimit             int    `json:"speed_limit"`  // Mbps, 0 = unlimited
 	DeviceLimit            int    `json:"device_limit"` // max devices, 0 = unlimited
 	SubscriptionGeneration uint64 `json:"subscription_generation"`
+	OfflineUntil           *int64 `json:"offline_until,omitempty"`
 }
 
 type UsersResponse struct {

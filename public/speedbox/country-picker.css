@@ -1,0 +1,146 @@
+select.sb-country[aria-label] {
+    box-sizing: border-box;
+    width: 100%; min-width: 0; height: 40px;
+    padding: 0 32px; direction: rtl; text-align: center; text-align-last: center;
+    font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+    border-radius: 10px; color: #e7edf6; border: 1px solid #ffffff38;
+    appearance: none; -webkit-appearance: none;
+    --country-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' stroke='%23d3dfef' fill='none' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    background:
+      var(--country-arrow) left 12px center / 14px no-repeat,
+      radial-gradient(120% 120% at 50% -10%,rgba(0,160,255,.14),transparent 60%),
+      linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.04));
+    box-shadow: 0 3px 10px rgba(59,130,246,.25);
+    text-overflow: ellipsis;
+}
+select.sb-country:has(option:checked:not([disabled])) {
+    border-color: #72bdf6a8; background-color: #18447055; color:#fff;
+}
+select.sb-country:focus-visible {outline:2px solid #75c4ff;outline-offset:2px}
+select.sb-country option {background:#202938;color:#fff}
+select.sb-country[data-country-picker]{margin-bottom:12px}
+@supports (appearance:base-select) {
+    @media (pointer:fine) {
+        select.sb-country[aria-label],select.sb-country::picker(select){appearance:base-select}
+        select.sb-country[aria-label]{display:flex;align-items:center;justify-content:center}
+        select.sb-country::picker-icon{display:none}
+        select.sb-country::picker(select){
+            padding:5px;border-radius:10px;background:#222833;color:#e7edf6;
+            border:1px solid #ffffff38;box-shadow:0 3px 10px rgba(59,130,246,.25);
+            max-height:min(260px,45vh);overflow-y:auto;
+        }
+        select.sb-country option{padding:9px 10px;border-radius:7px;background:transparent}
+        select.sb-country option:disabled{display:none}
+        select.sb-country option:checked,select.sb-country option:hover{background:#ffffff1c}
+    }
+}
+
+#subscriptionConnection select.sb-country[aria-label] {
+    --country-accent: var(--a, #7ad6ff);
+    --country-fill: var(--soft, #14283e);
+    --country-radius: var(--r, 10px);
+    appearance: none;
+    display: block;
+    height: 44px;
+    padding-inline: 32px;
+    font-size: 14px;
+    color: var(--ink, #f3f9ff);
+    background: var(--country-fill) var(--country-arrow) left 12px center / 14px no-repeat;
+    border: 1px solid var(--border, #416080);
+    border-radius: var(--country-radius);
+    box-shadow: none;
+}
+#subscriptionConnection select.sb-country:focus-visible {
+    outline-color: var(--country-accent);
+}
+@media (min-width: 768px) and (pointer: fine) {
+    @supports (appearance: base-select) and selector(select::picker(select)) {
+        #subscriptionConnection select.sb-country[aria-label],
+        #subscriptionConnection select.sb-country::picker(select) {
+            appearance: base-select;
+        }
+        #subscriptionConnection select.sb-country[aria-label] {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-inline: 15px;
+            --country-divider: color-mix(in srgb, var(--country-accent) 28%, var(--country-fill));
+            background:
+                radial-gradient(120% 120% at 50% -10%, color-mix(in srgb, var(--country-accent) 14%, transparent), transparent 60%),
+                linear-gradient(180deg, #ffffff12, #ffffff0a),
+                var(--country-fill);
+        }
+        #subscriptionConnection select.sb-country::before,
+        #subscriptionConnection select.sb-country::picker-icon {
+            content: "";
+            display: block;
+            flex: none;
+            width: 8px;
+            margin: 0;
+        }
+        #subscriptionConnection select.sb-country::picker-icon {
+            height: 8px;
+            box-sizing: border-box;
+            border: solid var(--country-accent);
+            border-width: 0 2px 2px 0;
+            transform: translateY(-2px) rotate(45deg);
+            transition: transform .18s ease;
+        }
+        #subscriptionConnection select.sb-country:open::picker-icon {
+            transform: translateY(2px) rotate(225deg);
+        }
+        #subscriptionConnection select.sb-country:open {
+            outline: 0;
+            border-color: var(--country-accent);
+            border-bottom-color: var(--country-divider);
+            border-radius: var(--country-radius) var(--country-radius) 0 0;
+        }
+        #subscriptionConnection select.sb-country::picker(select) {
+            margin: 0;
+            padding: 5px;
+            border: 1px solid var(--country-accent);
+            border-top: 0;
+            border-radius: 0 0 var(--country-radius) var(--country-radius);
+            background: color-mix(in srgb, var(--country-fill) 68%, var(--bg, #07101d));
+            box-shadow: none;
+            color: inherit;
+            font: inherit;
+            direction: rtl;
+            max-height: min(260px, 45vh);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            scrollbar-color: var(--border, #416080) transparent;
+            scrollbar-width: thin;
+        }
+        #subscriptionConnection select.sb-country.opens-up:open {
+            border-color: var(--country-accent);
+            border-top-color: var(--country-divider);
+            border-radius: 0 0 var(--country-radius) var(--country-radius);
+        }
+        #subscriptionConnection select.sb-country.opens-up::picker(select) {
+            border-top: 1px solid var(--country-accent);
+            border-bottom: 0;
+            border-radius: var(--country-radius) var(--country-radius) 0 0;
+        }
+        #subscriptionConnection select.sb-country option {
+            display: block;
+            padding: 9px 10px;
+            border-radius: 7px;
+            text-align: right;
+            text-align-last: right;
+            overflow-wrap: anywhere;
+            color: inherit;
+            background: transparent;
+        }
+        #subscriptionConnection select.sb-country option:disabled,
+        #subscriptionConnection select.sb-country option::checkmark {
+            display: none;
+        }
+        #subscriptionConnection select.sb-country option:is(:checked, :hover, :focus-visible) {
+            color: var(--country-accent);
+            background: color-mix(in srgb, var(--country-accent) 12%, transparent);
+            outline-offset: -2px;
+            outline-color: var(--country-accent);
+        }
+    }
+}

@@ -27,7 +27,7 @@ class AppController extends Controller
                 'wallet'=> ['balance' => null],
                 'pending_counts' => ['topups'=>0, 'referrals'=>0, 'commissions'=>0, 'announcements'=>0, 'tickets'=>0],
             ];
-            return view('app', compact('bootstrap'));
+            return response()->view('app', compact('bootstrap'))->header('Cache-Control', 'private, no-store');
         }
 
         // اطلاعات سبکِ نمایشی
@@ -85,6 +85,6 @@ class AppController extends Controller
             ],
         ];
 
-        return view('app', compact('bootstrap'));
+        return response()->view('app', compact('bootstrap'))->header('Cache-Control', 'private, no-store');
     }
 }

@@ -173,7 +173,7 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
         return false;
     }
 
-    private function tunnel(TunnelOperation $op, BackpackRemote $remote, TunnelManager $manager): void
+    private function tunnel(TunnelOperation $op, BackpackRemote $remote, TunnelManager $manager, bool $allowProxy = true): void
     {
         $t = ServerTunnel::with(['iran','foreign'])->findOrFail($op->tunnel_id);
         $settings = $op->payload['settings'] ?? $t->settings;
@@ -182,11 +182,15 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
         if ($op->action === 'apply') {
             $beforeSettings=$t->settings;
             $settings=\App\Services\TrustedTunnelOrigin::upgrade($t,$settings);
-            $op->update(['payload'=>[...($op->payload??[]),'settings'=>$settings,'origin_before_settings'=>$beforeSettings,'origin_snapshot_sides'=>[],'phase'=>'apply-origin']]);
-            $revision = str_pad(dechex($op->id),32,'0',STR_PAD_LEFT);
+            if (!$allowProxy) $settings['source_identity_mode'] = 'origin';
+            $revision = $allowProxy ? str_pad(dechex($op->id),32,'0',STR_PAD_LEFT)
+                : substr(hash('sha256', 'origin-fallback:'.$op->id), 0, 32);
+            $op->update(['payload'=>[...($op->payload??[]),'settings'=>$settings,'origin_before_settings'=>$beforeSettings,'origin_snapshot_sides'=>[],'origin_revision'=>$revision,'phase'=>'apply-origin']]);
             $snapshots=[];$policyChanged=false;$wasCdn=($t->settings['connection_mode']??'direct')==='cdn';
+            $step='prepare';
             try {
                 foreach ($servers as $side=>$server) {
+                    $step='prepare_'.$side;
                     $this->timed($op, 'prepare_'.$side, fn() => $remote->ensure($server));
                     if(\App\Services\BackpackManaged::supported($t->transport))$remote->prepareManaged($server,$t->transport,$side==='iran'?'server':'client');
                     app(\App\Services\TunnelCdnRemote::class)->revision($t,$settings,$side,'snapshot',$revision);
@@ -198,6 +202,7 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
                 // in Iran. Keep that listener stable before replacing the dialer.
                 $order=self::applyOrder($t);
                 foreach ($order as $side) {
+                    $step='apply_'.$side;
                     $op->update(['progress'=>$side===$order[0]?35:70,'message'=>'در حال اعمال تنظیمات سمت '.($side==='iran'?'ایران':'خارج').'…']);
                     $this->refreshReservations($servers[$side],$remote,$manager,$settings);
                     app(\App\Services\TunnelCdnRemote::class)->prepare($t,$settings,$side);
@@ -218,7 +223,9 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
                 $t->update(['settings'=>$settings,'name'=>$op->payload['name'] ?? $t->name,'status'=>($settings['enabled']??true)?'checking':'stopped','remote_status'=>$result,'message'=>'تنظیمات دو سمت اعمال شد؛ وضعیت اتصال را بررسی کنید.']);
                 $policyChanged=true;
                 $op->update(['payload'=>[...$op->payload,'phase'=>'activate-origin']]);
+                $step='node_policy';
                 $this->timed($op, 'node_policy', fn() => app(\App\Services\TunnelOriginRemote::class)->refreshNodePolicy($t,$beforeSettings,$settings));
+                $step='activate';
                 $this->timed($op, 'activate', fn() => app(\App\Services\TunnelOriginRemote::class)->activate($t,$settings));
                 $op->update(['payload'=>[...$op->payload,'phase'=>'origin-committed']]);
                 foreach ($servers as $side=>$server) { $this->refreshReservations($server,$remote,$manager);try {app(\App\Services\TunnelCdnRemote::class)->revision($t,$settings,$side,'commit',$revision,$wasCdn);$remote->call($server,['action'=>'commit','name'=>$t->remote_name,'revision'=>$revision]);} catch(Throwable) {} }
@@ -229,6 +236,19 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
                 $t->update(['settings'=>$beforeSettings,'status'=>'needs_review','message'=>$message]);
                 if($policyChanged)try {app(\App\Services\TunnelOriginRemote::class)->refreshNodePolicy($t,$settings,$beforeSettings,true);}catch(Throwable){
                     $restored['node_policy']=false;$message='تنظیمات تونل بازگردانده شد؛ بازیابی سیاست هویت نود نیازمند بررسی است.';$t->update(['message'=>$message]);
+                }
+                if (($settings['source_identity_mode'] ?? '') === 'proxy-v2'
+                    && !in_array(false, $restored, true) && $op->deadline->gt(now()->addSeconds(90))) {
+                    $reason=$t->secret ? str_replace($t->secret,'[secret]',$e->getMessage()) : $e->getMessage();
+                    $reason=preg_replace('~backpack://[^\s]+|[a-f0-9]{64}~i','[redacted]',$reason);
+                    preg_match('/\A.{0,400}/us',$reason,$excerpt);
+                    $op->update(['message'=>'مسیر خصوصی تأیید نشد؛ در حال اعمال مسیر Origin برای این تونل…',
+                        'payload'=>[...($op->payload??[]),'proxy_fallback'=>[
+                            'stage'=>$step,'reason'=>$excerpt[0]??get_class($e),
+                            'timings_ms'=>$op->payload['_phase_ms']??[],
+                        ]]]);
+                    $this->tunnel($op, $remote, $manager, false);
+                    return;
                 }
                 foreach($servers as $server)$this->refreshReservations($server,$remote,$manager);$manager->finish($op,'failed',$message,['rollback'=>$restored,'error'=>str_replace($t->secret,'[secret]',$e->getMessage())]);return;
             }
@@ -273,6 +293,9 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
             if ($failed) { $manager->finish($op,'failed',$t->message ?? 'دریافت گزارش کامل نشد.',$result);return; }
         }
         if($op->action==='delete')foreach($servers as $server)$this->refreshReservations($server,$remote,$manager);
+        if ($op->action==='apply' && isset($op->payload['proxy_fallback'])) {
+            $result['proxy_fallback']=$op->payload['proxy_fallback'];
+        }
         $manager->finish($op,'succeeded',$op->action==='logs'?'گزارش دو سمت دریافت شد.':$t->message,$result);
     }
 
@@ -296,7 +319,7 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
             $ports=$manager->reservedPorts($server);
             if($extra) {
                 if(!empty($extra['source_identity_port']))$ports[]=(int)$extra['source_identity_port'];
-                $ports[]=(int)$extra['tunnel_port'];
+                if (!empty($extra['tunnel_port'])) $ports[]=(int)$extra['tunnel_port'];
                 foreach($extra['mappings'] as $mapping){$ports[]=(int)$mapping['public_port'];$ports[]=(int)$mapping['target_port'];}
             }
             $answer=$remote->maintenance($server,'reserve',$ports);
@@ -326,7 +349,18 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
             'role'=>$t->kind==='reverse'?($side==='iran'?'server':'client'):($side==='iran'?'iran':'kharej'),
             'swapped'=>!$normal,'host'=>$peerHost,'port'=>$settings['tunnel_port'],'ports'=>$maps,'udp'=>(bool)($settings['accept_udp']??false),
             'local_ip'=>($side==='iran'?$a:$b).'/30','peer_ip'=>$side==='iran'?$b:$a];
+        if (in_array($t->transport, TunnelManager::KERNEL_GRE, true)) {
+            $iran = $settings['gre_local_host'];
+            $foreign = $settings['peer_host'];
+            $request['kernel_gre'] = [
+                'local' => $side === 'iran' ? $iran : $foreign,
+                'remote' => $side === 'iran' ? $foreign : $iran,
+                'key' => (int) $t->subnet,
+            ];
+        }
         if(\App\Services\BackpackManaged::supported($t->transport))$request['managed']=\App\Services\BackpackManaged::request($settings,$side);
+        if (!empty($settings['port_protocol'])) $request['port_protocol'] = $settings['port_protocol'];
+        if (!empty($settings['encryption'])) $request['encryption'] = $settings['encryption'];
         if(($settings['connection_mode']??'direct')==='cdn')$request['cdn']=['domain'=>$settings['cdn']['domain'],'port'=>(int)$settings['cdn']['port'],'edge_ip'=>$settings['cdn']['edge_ip']??'','cert_file'=>'/etc/speedbox-tunnel-cdn/'.$t->remote_name.'/fullchain.pem','key_file'=>'/etc/speedbox-tunnel-cdn/'.$t->remote_name.'/privkey.pem'];
         return $request;
     }
@@ -357,7 +391,7 @@ class RunTunnelOperation implements ShouldQueue, ShouldBeEncrypted
             }
             $t=ServerTunnel::with(['iran','foreign'])->find($op->tunnel_id);$restored=[];
             if($t) {
-                $after=$t->settings;$before=$op->payload['origin_before_settings'];$revision=str_pad(dechex($op->id),32,'0',STR_PAD_LEFT);
+                $after=$t->settings;$before=$op->payload['origin_before_settings'];$revision=$op->payload['origin_revision']??str_pad(dechex($op->id),32,'0',STR_PAD_LEFT);
                 foreach($op->payload['origin_snapshot_sides']??[] as $side)try {
                     app(BackpackRemote::class)->call($t->$side,['action'=>'rollback','name'=>$t->remote_name,'revision'=>$revision]);$restored[$side]=true;
                 }catch(Throwable){$restored[$side]=false;}

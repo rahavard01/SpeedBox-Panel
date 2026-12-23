@@ -29,7 +29,13 @@ import (
 	"github.com/cedar2025/xboard-node/internal/tracker"
 )
 
+// Across a machine, spare replay work is limited to one additional
+// successful backlog submission per five seconds, using the existing track tick.
+var nextReplay atomic.Int64
+
 type Service struct {
+	catchup atomic.Bool
+	fallbackState
 	pollMu          sync.Mutex
 	pullSequence    atomic.Uint64
 	appliedSequence uint64
@@ -40,6 +46,8 @@ type Service struct {
 	sink            controlplane.Sink
 	kernel          kernel.Kernel
 	tracker         *tracker.Tracker
+	journal         *tracker.Journal
+	storeWG         sync.WaitGroup
 	limiter         *limiter.Limiter
 	speedTracker    *limiter.SpeedTracker
 	cert            *cert.Manager
@@ -88,6 +96,7 @@ type Service struct {
 
 // pullResult carries the outcome of an async pullViaAPI back to the main goroutine.
 type pullResult struct {
+	recovery    bool
 	sequence    uint64
 	config      *model.NodeSpec
 	users       []model.UserSpec
@@ -163,18 +172,20 @@ func newService(cfg *config.Config, cp controlplane.ControlPlane) *Service {
 	st := limiter.NewSpeedTracker(l)
 
 	return &Service{
-		cfg:          cfg,
-		source:       cp,
-		sink:         cp,
-		kernel:       k,
-		tracker:      tracker.New(),
-		limiter:      l,
-		speedTracker: st,
-		cert:         certMgr,
-		wsEvents:     make(chan controlplane.Event, 16),
-		wsStatusCh:   make(chan controlplane.StatusChange, 4),
-		pullResults:  make(chan pullResult, 1),
-		syncRequests: make(chan syncRequest, 4),
+		fallbackState: fallbackState{cache: nodeStore(cfg.Panel)},
+		cfg:           cfg,
+		source:        cp,
+		sink:          cp,
+		kernel:        k,
+		tracker:       tracker.New(),
+		journal:       tracker.NewJournal("/var/lib/speedbox-v2ray/traffic", cfg.Panel.URL, cfg.Panel.MachineID, cfg.Panel.NodeID),
+		limiter:       l,
+		speedTracker:  st,
+		cert:          certMgr,
+		wsEvents:      make(chan controlplane.Event, 16),
+		wsStatusCh:    make(chan controlplane.StatusChange, 4),
+		pullResults:   make(chan pullResult, 1),
+		syncRequests:  make(chan syncRequest, 4),
 	}
 }
 
@@ -195,6 +206,11 @@ func (s *Service) Run(ctx context.Context) error {
 		return fmt.Errorf("initial setup: %w", err)
 	}
 	defer s.kernel.Stop()
+	if s.gate != nil {
+		gateCtx, cancel := context.WithCancel(ctx)
+		s.admissionCancel = cancel
+		go s.gate.Run(gateCtx)
+	}
 
 	// Set up tickers
 	trackTicker := time.NewTicker(time.Duration(s.cfg.Node.TrackInterval) * time.Second)
@@ -218,17 +234,32 @@ func (s *Service) Run(ctx context.Context) error {
 	s.startWSClient(ctx)
 
 	for {
+		s.saveState()
 		select {
 		case <-ctx.Done():
 			s.pushReportSync()
 			return nil
 
 		case req := <-s.syncRequests:
+			if s.needsRecovery() {
+				state, err := s.recoverPanel(req.ctx)
+				req.result <- syncResponse{state: state, err: err}
+				continue
+			}
 			state, err := s.synchronize(req.ctx)
 			req.result <- syncResponse{state: state, err: err}
 
 		case <-trackTicker.C:
 			s.trackAndEnforce(ctx)
+			if s.catchup.Load() && !s.needsRecovery() && !s.pushActive.Load() {
+				now := time.Now().Unix()
+				due := nextReplay.Load()
+				if now >= due && nextReplay.CompareAndSwap(due, now+5) && s.catchup.Swap(false) {
+					if s.pushActive.CompareAndSwap(false, true) {
+						go func() { defer s.pushActive.Store(false); s.sendCheckpoint() }()
+					}
+				}
+			}
 
 		case <-reportTicker.C:
 			s.pushReportAsync()
@@ -237,6 +268,11 @@ func (s *Service) Run(ctx context.Context) error {
 			s.reportDevices()
 
 		case <-pullTicker.C:
+			if s.needsRecovery() {
+				s.recovering = true
+				s.pullViaAPIAsync(ctx)
+				continue
+			}
 			// When WebSocket is connected, skip REST polling entirely.
 			// Config/user updates arrive via WS push.
 			if s.wsClient != nil && s.wsClient.IsConnected() {
@@ -270,6 +306,9 @@ func (s *Service) initialSetup(ctx context.Context) error {
 
 	bootstrap, err := s.source.Initial(ctx, s.wsMetrics, s.wsEvents, s.wsStatusCh)
 	if err != nil {
+		bootstrap, err = s.fallback(err)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -283,10 +322,10 @@ func (s *Service) initialSetup(ctx context.Context) error {
 		if !ok {
 			return fmt.Errorf("kernel does not support required connection admission")
 		}
+		s.gate = gate
+		gate.Configure(s.cache, s.recovering)
 		k.SetConnectionAdmission(gate.Acquire)
-		gateCtx, cancel := context.WithCancel(ctx)
-		s.admissionCancel = cancel
-		go gate.Run(gateCtx)
+
 	}
 
 	if s.cfg.Node.PushInterval == 0 && bootstrap.PushInterval > 0 {
@@ -522,7 +561,7 @@ func (s *Service) handleWSStatus(ctx context.Context, status controlplane.Status
 //     If WS is now disabled, stop the WS client and switch to REST-only.
 //     If WS config changed (different URL/channel), restart with new config.
 func (s *Service) wsDiscovery(ctx context.Context) {
-	if !s.source.SupportsDiscovery() {
+	if s.needsRecovery() || !s.source.SupportsDiscovery() {
 		return
 	}
 
@@ -639,7 +678,8 @@ func (s *Service) pullViaAPIAsync(ctx context.Context) {
 		nlog.Core().Debug("pull already in progress, skipping")
 		return
 	}
-	if s.pullBackoff.shouldSkip() {
+	recovery := s.needsRecovery()
+	if !recovery && s.pullBackoff.shouldSkip() {
 		nlog.Core().Debug("skipping pull due to backoff")
 		s.pullActive.Store(false)
 		return
@@ -652,16 +692,27 @@ func (s *Service) pullViaAPIAsync(ctx context.Context) {
 		defer s.pullActive.Store(false)
 		s.pollMu.Lock()
 		seq := s.pullSequence.Add(1)
-		snapshot, err := s.source.Poll(ctx)
+		var snapshot controlplane.Snapshot
+		var err error
+		if recovery {
+			err = s.authorizeRecovery()
+		}
+		if err == nil {
+			snapshot, err = s.source.Poll(ctx)
+		}
 		s.pollMu.Unlock()
+		if err == nil && recovery && (snapshot.Config == nil || snapshot.Users == nil) {
+			err = fmt.Errorf("incomplete recovery snapshot")
+		}
 		if err != nil {
+			s.recoveryFailed(err)
 			nlog.Core().Error("poll control plane failed", "error", err)
 			s.pullBackoff.onFailure()
 			return
 		}
 		s.pullBackoff.onSuccess()
 
-		result := pullResult{certChanged: certChanged, sequence: seq}
+		result := pullResult{certChanged: certChanged, sequence: seq, recovery: recovery}
 		if snapshot.Config != nil {
 			result.config = snapshot.Config
 			result.configHash = computeConfigHash(snapshot.Config)
@@ -731,6 +782,11 @@ func (s *Service) applyPullResult(ctx context.Context, result pullResult) {
 	if configChanged {
 		s.applyChanges(ctx, true, false)
 	}
+	if result.recovery && result.users != nil && result.configHash != "" && result.configHash == s.lastConfigHash && result.userHash == s.lastUserHash {
+		if len(s.lastUsers) == 0 || s.ensureRunning() && s.appliedState.Config != nil && computeConfigHash(s.appliedState.Config) == result.configHash && computeUserHash(s.appliedState.Users) == result.userHash {
+			s.recovered()
+		}
+	}
 }
 
 // ─── User state helpers ─────────────────────────────────────────────────────
@@ -772,6 +828,7 @@ func (s *Service) prepareUserState(users []model.UserSpec) (prevUsers []model.Us
 	s.lastUsers = append([]model.UserSpec(nil), users...)
 	s.metricsMu.Unlock()
 	s.lastUserHash = computeUserHash(users)
+	s.setPrincipals(users)
 	return prevUsers, prevHash
 }
 
@@ -798,6 +855,7 @@ func (s *Service) restoreUserState(users []model.UserSpec, hash string) {
 	s.lastUsers = append([]model.UserSpec(nil), users...)
 	s.metricsMu.Unlock()
 	s.lastUserHash = hash
+	s.setPrincipals(users)
 }
 
 // startKernel starts (or restarts) the kernel with the given config/users and
@@ -877,6 +935,7 @@ func (s *Service) applyUserUpdate(ctx context.Context, users []model.UserSpec, n
 		}
 		return
 	}
+	s.appliedState.Users = users
 	if newHash != "" {
 		s.lastUserHash = newHash
 	}
@@ -920,6 +979,7 @@ func (s *Service) applyUserDelta(ctx context.Context, action string, deltaUsers 
 				return
 			}
 		}
+		s.appliedState.Users = merged
 		if s.nodeLog != nil && added > 0 {
 			s.nodeLog.Info(fmt.Sprintf("users added: +%d", added))
 		}
@@ -946,6 +1006,7 @@ func (s *Service) applyUserDelta(ctx context.Context, action string, deltaUsers 
 				return
 			}
 		}
+		s.appliedState.Users = filtered
 		if s.nodeLog != nil && removed > 0 {
 			s.nodeLog.Info(fmt.Sprintf("users removed: -%d", removed))
 		}
@@ -1060,61 +1121,86 @@ func (s *Service) trackAndEnforce(ctx context.Context) {
 	}
 }
 
-// pushReportAsync sends the report in a background goroutine so the select
-// loop is never blocked by slow HTTP. Only one push runs at a time.
+// Keep fsync, replay and HTTP off the kernel/connection event loop. Backoff
+// suppresses only HTTP, so a panel outage does not suppress local checkpoints.
 func (s *Service) pushReportAsync() {
-	if !s.sink.SupportsReporting() {
+	if !s.sink.SupportsReporting() || !s.pushActive.CompareAndSwap(false, true) {
 		return
 	}
-	if !s.pushActive.CompareAndSwap(false, true) {
-		nlog.Core().Debug("push already in progress, skipping")
-		return
-	}
-	if s.pushBackoff.shouldSkip() {
-		nlog.Core().Debug("skipping report due to backoff")
-		s.pushActive.Store(false)
-		return
-	}
+	skip := s.needsRecovery() || s.pushBackoff.shouldSkip()
+	s.storeWG.Add(1)
+	go func() {
+		defer s.pushActive.Store(false)
+		s.checkpoint()
+		s.storeWG.Done()
+		if !skip {
+			s.sendCheckpoint()
+		}
+	}()
+}
 
-	traffic, batches := s.tracker.FlushVersionedTraffic()
-	aliveIPs := s.tracker.FlushAliveIPs()
+func (s *Service) checkpoint() {
+	rows := s.tracker.DrainCheckpoint()
+	if pending, err := s.journal.Store(rows); err != nil {
+		nlog.Core().Warn("traffic checkpoint failed; retaining unsaved usage in memory", "error", err, "rows", len(pending))
+		s.tracker.RestoreVersionedTraffic(tracker.Totals(pending), pending)
+	}
+}
+
+func (s *Service) sendCheckpoint() {
+	s.catchup.Store(false)
+	rows, names, err := s.journal.Next()
+	if err != nil {
+		nlog.Core().Warn("traffic replay error", "error", err)
+	}
+	// On a read-only filesystem, keep forwarding using the original immutable IDs.
+	memory := len(rows) == 0
+	if memory {
+		rows = s.tracker.TakeRetry()
+	}
+	traffic := tracker.Totals(rows)
+	alive := s.tracker.FlushAliveIPs()
 	online := s.tracker.CurrentOnline()
 	status := monitor.Collect()
 	metrics := s.buildMetrics(status)
 	metrics["kernel_status"] = s.kernel.IsRunning()
-
-	go func() {
-		defer s.pushActive.Store(false)
-		if err := s.sink.Report(controlplane.ReportPayload{Traffic: traffic, TrafficBatches: batches, Alive: aliveIPs, Online: online, CPU: status.CPU, Mem: [2]uint64{status.MemTotal, status.MemUsed}, Swap: [2]uint64{status.SwapTotal, status.SwapUsed}, Disk: [2]uint64{status.DiskTotal, status.DiskUsed}, Metrics: metrics}); err != nil {
-			nlog.Core().Warn("failed to push report", "error", err)
-			if len(traffic) > 0 {
-				s.tracker.RestoreVersionedTraffic(traffic, batches)
-			}
-			if len(aliveIPs) > 0 {
-				s.tracker.RestoreAliveIPs(aliveIPs)
-			}
-			s.pushBackoff.onFailure()
-			return
+	if err := s.sink.Report(controlplane.ReportPayload{Traffic: traffic, TrafficBatches: rows, Alive: alive, Online: online, CPU: status.CPU, Mem: [2]uint64{status.MemTotal, status.MemUsed}, Swap: [2]uint64{status.SwapTotal, status.SwapUsed}, Disk: [2]uint64{status.DiskTotal, status.DiskUsed}, Metrics: metrics}); err != nil {
+		if memory && len(rows) > 0 {
+			s.tracker.RestoreVersionedTraffic(traffic, rows)
 		}
-		s.pushBackoff.onSuccess()
-		nlog.ReportPushed(len(traffic), len(online))
-	}()
+		if len(alive) > 0 {
+			s.tracker.RestoreAliveIPs(alive)
+		}
+		nlog.Core().Warn("failed to push report", "error", err)
+		s.pushBackoff.onFailure()
+		return
+	}
+	if err := s.journal.Confirm(names); err != nil {
+		nlog.Core().Warn("traffic cleanup failed", "error", err)
+	} else if len(names) > 0 && s.journal.Backlog() {
+		s.catchup.Store(true)
+	}
+	s.pushBackoff.onSuccess()
+	nlog.ReportPushed(len(traffic), len(online))
 }
 
-// pushReportSync is used only during shutdown to ensure final data is sent.
 func (s *Service) pushReportSync() {
 	if !s.sink.SupportsReporting() {
 		return
 	}
-	traffic, batches := s.tracker.FlushVersionedTraffic()
-	aliveIPs := s.tracker.FlushAliveIPs()
-	online := s.tracker.CurrentOnline()
-	status := monitor.Collect()
-	metrics := s.buildMetrics(status)
-	metrics["kernel_status"] = s.kernel.IsRunning()
-
-	if err := s.sink.Report(controlplane.ReportPayload{Traffic: traffic, TrafficBatches: batches, Alive: aliveIPs, Online: online, CPU: status.CPU, Mem: [2]uint64{status.MemTotal, status.MemUsed}, Swap: [2]uint64{status.SwapTotal, status.SwapUsed}, Disk: [2]uint64{status.DiskTotal, status.DiskUsed}, Metrics: metrics}); err != nil {
-		nlog.Core().Warn("failed to push final report", "error", err)
+	if s.kernel.IsRunning() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if traffic, alive, count, err := s.kernel.GetUserTraffic(ctx); err == nil {
+			s.tracker.Process(traffic, alive, count)
+		}
+		cancel()
+	}
+	s.storeWG.Wait()
+	s.checkpoint()
+	// An in-flight request already has a durable copy. Never overlap reports.
+	if !s.needsRecovery() && s.pushActive.CompareAndSwap(false, true) {
+		defer s.pushActive.Store(false)
+		s.sendCheckpoint()
 	}
 }
 
@@ -1235,6 +1321,10 @@ func computeUserHash(users []model.UserSpec) string {
 		h.Write(buf[:])
 		binary.LittleEndian.PutUint64(buf[:], u.SubscriptionGeneration)
 		h.Write(buf[:])
+		if u.OfflineUntil != nil {
+			binary.LittleEndian.PutUint64(buf[:], uint64(*u.OfflineUntil))
+			h.Write(buf[:])
+		}
 		binary.LittleEndian.PutUint64(buf[:], uint64(u.DeviceLimit))
 		h.Write(buf[:])
 	}

@@ -1,7 +1,7 @@
 {
   "edition": "public",
   "managed_by": "speedbox-public-release-v1",
-  "source_commit": "0973c18efb3fea747b0114d29bec7df6b479d116",
-  "panel_version": "3.1",
+  "source_commit": "164952f9d6a555be0d6dd0445191a8b261d00c1d",
+  "panel_version": "4.2",
   "frontend_sources": false
 }

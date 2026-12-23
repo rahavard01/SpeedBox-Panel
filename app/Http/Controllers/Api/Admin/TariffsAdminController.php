@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\TariffConnectionPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -19,12 +20,13 @@ class TariffsAdminController extends Controller
             ->orderBy('id')
             ->get()
             ->map(function ($r) {
+                $traffic = $r->service_type === 'smartdns' ? 'نامحدود' : (string) ($r->transfer_enable ?? 0).'G';
                 return [
                     'id' => (int) $r->id,
                     'service_type'=>$r->service_type,
                     'plan_name'=>(string)($r->name??''),
-                    'traffic_label'=>(string)($r->transfer_enable??0).'G',
-                    'label' => "\u{2066}".\App\Services\SubscriptionServiceType::label($r->service_type ?? 'v2ray').' · '."\u{2068}".(string)($r->name??'')."\u{2069}".' · '.(string)($r->transfer_enable??0)."G\u{2069}",
+                    'traffic_label' => $traffic,
+                    'label' => "\u{2066}".\App\Services\SubscriptionServiceType::label($r->service_type ?? 'v2ray').' · '."\u{2068}".(string)($r->name??'')."\u{2069}".' · '.$traffic."\u{2069}",
                     'device_limit' => $r->device_limit === null ? null : (int) $r->device_limit,
                 ];
             })
@@ -52,8 +54,10 @@ class TariffsAdminController extends Controller
             ->get()
             ->groupBy('tariff_group_id');
 
-        $groupAccessMeta = $this->groupAccessMeta($timeGroups->concat($volumeGroups));    
-        $resultGroups = $timeGroups->map(function ($group) use ($timePlans, $groupAccessMeta) {
+        $groups = $timeGroups->concat($volumeGroups);
+        $groupAccessMeta = $this->groupAccessMeta($groups);
+        $limits = app(TariffConnectionPolicy::class)->limitsForGroups($groups->pluck('id')->all());
+        $resultGroups = $timeGroups->map(function ($group) use ($timePlans, $groupAccessMeta, $limits) {
             $rows = ($timePlans[$group->id] ?? collect())->keyBy('plan_key');
 
             $items = [];
@@ -84,6 +88,7 @@ class TariffsAdminController extends Controller
                 'allowed_partner_ids' => $groupAccessMeta[$group->id]['ids'] ?? [],
                 'allowed_partners_count' => $groupAccessMeta[$group->id]['count'] ?? 0,
                 'eligible_partners_count' => $groupAccessMeta[$group->id]['eligible_count'] ?? 0,
+                'connection_limits' => $limits[$group->id] ?? [],
                 'items' => $items,
             ];
         })->values();
@@ -93,7 +98,7 @@ class TariffsAdminController extends Controller
             ->get()
             ->keyBy('tariff_group_id');
 
-        $resultVolumeGroups = $volumeGroups->map(function ($group) use ($volumePlans, $groupAccessMeta) {
+        $resultVolumeGroups = $volumeGroups->map(function ($group) use ($volumePlans, $groupAccessMeta, $limits) {
             $r = $volumePlans[$group->id] ?? null;
 
             $item = [
@@ -120,6 +125,7 @@ class TariffsAdminController extends Controller
                 'allowed_partner_ids' => $groupAccessMeta[$group->id]['ids'] ?? [],
                 'allowed_partners_count' => $groupAccessMeta[$group->id]['count'] ?? 0,
                 'eligible_partners_count' => $groupAccessMeta[$group->id]['eligible_count'] ?? 0,
+                'connection_limits' => $limits[$group->id] ?? [],
                 'items' => [$item],
                 'volume_item' => $item,
             ];
@@ -561,11 +567,32 @@ class TariffsAdminController extends Controller
             $items=$group['items']??[$group];
             $ids=array_filter(array_column($items,'v2_plan_id'));
             $types=DB::table('v2_plan')->whereIn('id',$ids)->pluck('service_type')->unique();
+            if (\App\Services\VpnCountries::kind($types->first() ?? '') && count($ids)>1) {
+                $sets = DB::table('v2_plan')->whereIn('id',$ids)->get()
+                    ->map(fn ($p)=>implode(',',\App\Services\VpnCountries::ids($p)));
+                if ($sets->unique()->count() > 1) throw new \DomainException('سرویس‌های همهٔ مدت‌های یک تعرفه باید یکسان باشند.');
+            }
+            if ($types->first() === 'openvpn' && DB::table('v2_plan')->whereIn('id',$ids)->pluck('openvpn_instance_id')->unique()->count() > 1) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['service_type'=>'طرح‌های OpenVPN یک تعرفه باید به همان سرویس متصل باشند.']);
+            }
             if ($types->first() === 'anyconnect' && DB::table('v2_plan')->whereIn('id', $ids)->pluck('anyconnect_instance_id')->unique()->count() > 1) {
                 throw new \DomainException('مدت‌های یک تعرفهٔ AnyConnect باید روی یک سرور باشند.');
             }
             if($types->first()==='wireguard' && DB::table('v2_plan')->whereIn('id',$ids)->pluck('wireguard_instance_id')->unique()->count()>1)throw new \DomainException('مدت‌های یک تعرفه وایرگارد باید روی یک سرور باشند؛ برای سرور دیگر تعرفه جدا بسازید.');
             $type=$types->first()??($group['service_type']??'v2ray');
+            if (in_array($type, \App\Models\IpsecInstance::PROTOCOLS, true)
+                && DB::table('v2_plan')->whereIn('id', $ids)->pluck('ipsec_instance_id')->unique()->count() > 1) {
+                throw new \DomainException('مدت‌های یک تعرفهٔ IPsec باید روی یک سرویس باشند.');
+            }
+            if ($type === 'outline' && DB::table('v2_plan')->whereIn('id', $ids)->pluck('outline_instance_id')->unique()->count() > 1) {
+                throw new \DomainException('مدت‌های یک تعرفهٔ Outline باید روی یک سرویس باشند.');
+            }
+            if ($type === 'smartdns') {
+                if (in_array($group, $volumeGroupsInput, true)) throw new \DomainException('تعرفه Smart DNS باید زمان‌دار باشد.');
+                if (DB::table('v2_plan')->whereIn('id', $ids)->pluck('smart_dns_instance_id')->unique()->count() > 1) {
+                    throw new \DomainException('مدت‌های یک تعرفهٔ Smart DNS باید روی یک سرویس باشند.');
+                }
+            }
             if(isset($group['service_type']) && $group['service_type']!==$type)throw new \DomainException('پلن‌های متصل باید متعلق به سرویس انتخابی تعرفه باشند.');
             if(!empty($group['id']) && DB::table('v2_user')->where('account_tariff_group_id',$group['id'])->where('service_type','!=',$type)->exists())throw new \DomainException('نوع سرویس تعرفه دارای کاربر قابل تغییر نیست؛ تعرفه جدید بسازید.');
             if($types->count()>1) throw new \DomainException('تمام مدت‌های یک تعرفه باید متعلق به یک سرویس باشند؛ برای وایرگارد تعرفه جدا بسازید.');
@@ -591,11 +618,13 @@ class TariffsAdminController extends Controller
                     throw new \RuntimeException('نام همه طرح‌های زمانی را وارد کنید');
                 }
 
+                $serviceType = $this->groupService($group);
+
                 if ($groupId > 0) {
                     DB::table('panel_tariff_groups')->where('id', $groupId)->update([
                         'name' => $name,
                         'group_type' => self::GROUP_TYPE_TIME,
-                        'service_type'=>$this->groupService($group),
+                        'service_type' => $serviceType,
                         'enable' => (int) ($group['enable'] ?? 1),
                         'sort_order' => (int) ($group['sort_order'] ?? ($index + 1)),
                         'updated_at' => now(),
@@ -605,7 +634,7 @@ class TariffsAdminController extends Controller
                         'name' => $name,
                         'is_default' => 0,
                         'group_type' => self::GROUP_TYPE_TIME,
-                        'service_type'=>$this->groupService($group),
+                        'service_type' => $serviceType,
                         'partner_access_mode' => 'selected_partners',
                         'enable' => (int) ($group['enable'] ?? 1),
                         'sort_order' => (int) ($group['sort_order'] ?? ($index + 1)),
@@ -614,9 +643,12 @@ class TariffsAdminController extends Controller
                     ]);
                 }
 
-                $this->validateItems($group['items'] ?? []);
+                $planKeys = $serviceType === 'smartdns'
+                    ? array_diff(self::PLAN_KEYS, ['gig'])
+                    : self::PLAN_KEYS;
+                $this->validateItems($group['items'] ?? [], $planKeys);
 
-                foreach (self::PLAN_KEYS as $key) {
+                foreach ($planKeys as $key) {
                     $item = $this->itemByKey($group['items'], $key);
 
                     $payload = [
@@ -640,6 +672,10 @@ class TariffsAdminController extends Controller
                     app(\App\Services\TariffConnectionPolicy::class)->saved($groupId, $key, $item);
 
                     $changed++;
+                }
+
+                if ($serviceType === 'smartdns') {
+                    continue;
                 }
 
                 $newGigItem = $this->itemByKey($group['items'], 'gig');
@@ -841,13 +877,13 @@ class TariffsAdminController extends Controller
         return DB::table('v2_plan')->whereIn('id',$ids)->value('service_type')??'v2ray';
     }
 
-    private function validateItems(array $items): void
+    private function validateItems(array $items, array $planKeys = self::PLAN_KEYS): void
     {
         if (empty($items)) {
             throw new \RuntimeException('تعرفه‌های پلن ارسال نشده است');
         }
 
-        foreach (self::PLAN_KEYS as $key) {
+        foreach ($planKeys as $key) {
             $item = $this->itemByKey($items, $key);
             app(\App\Services\TariffConnectionPolicy::class)->validate($item);
 

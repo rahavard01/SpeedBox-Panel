@@ -89,6 +89,9 @@ class TunnelController extends Controller
             $iranId=(int)$test->iran_server_id;$foreignId=(int)$test->foreign_server_id;
         }
         $settings = $this->settings($request, $row['kind'], $row['transport'],null,$row['orientation']);
+        if (in_array($row['transport'], TunnelManager::KERNEL_GRE, true)) {
+            $row['transport'] = $this->kernelGreEndpoints($settings, $iranId, $foreignId);
+        }
         \App\Services\TunnelCdn::assertReceipt($settings,['engine'=>'backpack','kind'=>$row['kind'],'transport'=>$row['transport'],'orientation'=>$row['orientation']],$iranId,$foreignId);
         [$tunnel,$op] = DB::transaction(function () use ($request,$iranId,$foreignId,$row,$settings,$manager) {
             $this->lockServers($iranId, $foreignId);
@@ -133,9 +136,16 @@ class TunnelController extends Controller
                 $method=['kind'=>$row['kind'],'transport'=>$row['transport'],'orientation'=>$row['orientation']];
             }
             $settings=$this->settings($request,$method['kind'],$method['transport'],$tunnel,$method['orientation']);
+            if (in_array($method['transport'], TunnelManager::KERNEL_GRE, true)) {
+                $method['transport'] = $this->kernelGreEndpoints($settings, (int) $tunnel->iran_server_id, (int) $tunnel->foreign_server_id);
+            }
             \App\Services\TunnelCdn::assertReceipt($settings,['engine'=>'backpack',...$method],$tunnel->iran_server_id,$tunnel->foreign_server_id,$tunnel);
             $this->portsAvailable($tunnel->iran_server_id, $settings, $tunnel->id);
             $changed=$method!==['kind'=>$tunnel->kind,'transport'=>$tunnel->transport,'orientation'=>$tunnel->orientation];
+            $oldProtocol = $tunnel->settings['port_protocol'] ?? (!empty($tunnel->settings['accept_udp']) ? 'both' : 'tcp');
+            $newProtocol = $settings['port_protocol'] ?? ($settings['accept_udp'] ? 'both' : 'tcp');
+            $changed = $changed || ($settings['encryption'] ?? '') !== ($tunnel->settings['encryption'] ?? '')
+                || ($newProtocol === 'udp') !== ($oldProtocol === 'udp');
             return $manager->queue($changed?'reconfigure':'apply',$tunnel,null,['settings'=>$settings,'name'=>$request->input('name'),'method'=>$method]);
         });
         return response()->json(['message' => 'ویرایش تونل در صف قرار گرفت.', 'data' => $op], 202);
@@ -173,16 +183,48 @@ class TunnelController extends Controller
 
     public function settings(Request $request, string $kind, string $transport, ?ServerTunnel $existing=null,string $orientation='normal'): array
     {
+        $kernelGre = $kind === 'direct' && in_array($transport, TunnelManager::KERNEL_GRE, true);
         $data = $request->validate(['name' => 'required|string|max:100', 'public_host' => ['required','string','max:253',function ($a,$v,$fail) {
             if (!filter_var($v,FILTER_VALIDATE_IP) && !filter_var($v,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)) $fail('IP یا دامنهٔ معتبر وارد کنید؛ بدون http و شماره پورت.');
-        }], 'tunnel_port' => 'required|integer|between:1,65535', 'accept_udp' => 'required|boolean',
+        }], 'tunnel_port' => $kernelGre ? 'nullable|integer|between:0,65535' : 'required|integer|between:1,65535', 'accept_udp' => 'required|boolean',
+            'gre_local_host' => $kernelGre ? 'nullable|ip' : 'prohibited',
             'preserve_client_ip' => 'sometimes|boolean',
+            'port_protocol' => ['nullable', Rule::in(['tcp', 'udp', 'both'])],
+            'encryption' => ['nullable', Rule::in(TunnelManager::encryptionModes($kind,$transport))],
             'mappings' => 'required|array|min:1|max:20', 'mappings.*.public_port' => 'required|integer|between:1,65535|distinct',
             'mappings.*.target_port' => 'required|integer|between:1,65535',
             'peer_host' => ['nullable','string','max:253',function ($a,$v,$fail) { if ($v && !filter_var($v,FILTER_VALIDATE_IP) && !filter_var($v,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)) $fail('آدرس ارتباط دو سرور معتبر نیست.'); }],
         ], [], ['name'=>'نام تونل','public_host'=>'آدرس اتصال کاربران','tunnel_port'=>'پورت ارتباط بین دو سرور','mappings'=>'پورت‌ها']);
-        abort_if(in_array((int)$data['tunnel_port'], array_map('intval',array_column($data['mappings'],'public_port')),true), 422, 'پورت ارتباط بین دو سرور باید با پورت کاربران متفاوت باشد.');
+        if ($kernelGre) {
+            abort_if($orientation !== 'normal', 422, 'لینک GRE جهت اتصال جابه‌جا ندارد.');
+            $data['tunnel_port'] = 0;
+        } else {
+            abort_if(in_array((int)$data['tunnel_port'], array_map('intval',array_column($data['mappings'],'public_port')),true), 422, 'پورت ارتباط بین دو سرور باید با پورت کاربران متفاوت باشد.');
+        }
         abort_if($transport === 'paqet' && $orientation === 'swapped', 422, 'PCK جدید در جهت معمول قابل استفاده است؛ برای جهت برعکس از PCK قدیمی استفاده کنید.');
+        $sameMethod = $existing && $existing->kind === $kind && $existing->transport === $transport
+            && $existing->orientation === $orientation;
+        $protocol = $data['port_protocol'] ?? null;
+        if (!$request->has('port_protocol') && $sameMethod
+            && (bool)$data['accept_udp'] === (bool)($existing->settings['accept_udp'] ?? false)) {
+            $protocol = $existing->settings['port_protocol'] ?? null;
+        }
+        if ($protocol !== null) {
+            abort_if($kind !== 'reverse' || $orientation !== 'normal' ||
+                \App\Services\BackpackManaged::supported($transport) || $transport === 'udp',
+                422,'انتخاب پروتکل پورت برای این روش قابل استفاده نیست.');
+            $data['port_protocol'] = $protocol;
+            $data['accept_udp'] = $protocol !== 'tcp';
+        } else {
+            unset($data['port_protocol']);
+        }
+        if (empty($data['encryption'])) {
+            if (!$request->has('encryption') && $existing?->kind === $kind && $existing?->transport === $transport && !empty($existing->settings['encryption'])) {
+                $data['encryption'] = $existing->settings['encryption'];
+            } else {
+                unset($data['encryption']);
+            }
+        }
         // Reverse UDP is datagram-only in the pinned engine; do not sell it as a TCP tunnel.
         abort_if($kind === 'reverse' && $transport === 'udp' && $orientation==='normal' && !$data['accept_udp'], 422, 'این روش فقط UDP را منتقل می‌کند؛ برای نود TCP روش دیگری انتخاب کنید.');
         if($existing&&$kind==='reverse'&&($orientation==='swapped'||\App\Services\BackpackManaged::supported($transport))) {
@@ -195,6 +237,26 @@ class TunnelController extends Controller
         unset($data['name']); $data['peer_host'] = $data['peer_host'] ?? '';
         $data=[...$data,...\App\Services\TunnelCdn::normalize($request,'backpack',$kind,$transport,$existing),...\App\Services\BackpackManaged::normalize($request,$kind,$transport,$orientation,$existing)];
         return $data;
+    }
+
+    private function kernelGreEndpoints(array &$settings, int $iranId, int $foreignId): string
+    {
+        $iran = $settings['gre_local_host'] ?? '';
+        $foreign = $settings['peer_host'] ?? '';
+        abort_if(($iran === '') !== ($foreign === ''), 422, 'آدرس‌های سفارشی GRE را برای هر دو سرور وارد کنید.');
+        if ($iran === '') {
+            $iran = ManagedServer::findOrFail($iranId)->host;
+            $foreign = ManagedServer::findOrFail($foreignId)->host;
+        }
+        $iran = filter_var($iran, FILTER_VALIDATE_IP);
+        $foreign = filter_var($foreign, FILTER_VALIDATE_IP);
+        abort_unless($iran && $foreign, 422, 'برای GRE آی‌پی معتبرِ دو سر لینک را وارد کنید.');
+        $v6 = str_contains($iran, ':');
+        abort_if($v6 !== str_contains($foreign, ':') || inet_pton($iran) === inet_pton($foreign),
+            422, 'دو آدرس متفاوت از یک خانواده (IPv4 یا IPv6) برای GRE لازم است.');
+        $settings['gre_local_host'] = $iran;
+        $settings['peer_host'] = $foreign;
+        return $v6 ? 'ip6gre' : 'gre';
     }
 
     private function lockServers(int $iran, int $foreign): void

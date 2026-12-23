@@ -17,7 +17,7 @@ class PanelPricingService
             if (!preg_match('/^\d+$/D', $price)) throw new \DomainException('قیمت ذخیره‌شده طرح نامعتبر است.');
             $total = bcmul($price, (string) $snapshot['quantity'], 0);
             $before = (string) $owner->credit;
-            if (bccomp($before, $total, 0) < 0) return ['ok' => false, 'reason' => 'INSUFFICIENT_CREDIT'];
+            if (bccomp($before, $total, 0) < 0) return ['ok' => false, 'reason' => 'INSUFFICIENT_CREDIT', 'total_price' => $total, 'balance_before' => $before];
             $after = bcsub($before, $total, 0);
             DB::table('panel_users')->where('id', $ownerId)->update(['credit' => $after]);
             $id = app(TransactionLogger::class)->start([
@@ -60,7 +60,7 @@ class PanelPricingService
             $total = bcmul($unitPrice, (string) $quantity, 0);
             $currentCredit = (string) ($panelUser->credit ?? '0');
             if (bccomp($currentCredit, $total, 0) < 0) {
-                return ['ok' => false, 'unit_price' => $unitPrice, 'total_price' => $total, 'reason' => 'INSUFFICIENT_CREDIT'];
+                return ['ok' => false, 'unit_price' => $unitPrice, 'total_price' => $total, 'balance_before' => $currentCredit, 'reason' => 'INSUFFICIENT_CREDIT'];
             }
 
             $after = bcsub($currentCredit, $total, 0);

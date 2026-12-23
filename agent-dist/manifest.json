@@ -4,68 +4,68 @@
       "binaries": {
         "xbctl-linux-amd64": {
           "bytes": 7155874,
-          "sha256": "9bc079f4374bf521c54e16fc58ddfb8b623b332492a45505c60c8abbe42de4d3"
+          "sha256": "9503772fdd3567d2f1c006865c4da11891ccd7b5dfb449d4094cf11a56f2fa9f"
         },
         "xboard-node-linux-amd64": {
-          "bytes": 67002530,
-          "sha256": "f829f47e4260bea870ffa9fc6eff1a726b8f142a9506863356f6dace96c76af1"
+          "bytes": 67084450,
+          "sha256": "21e7aa537ff853bc8bc028f8abe6b1e6406c6a8a226dab8efa3296e7cb01ece1"
         }
       },
-      "bytes": 26007563,
+      "bytes": 26045001,
       "parts": [
         {
           "bytes": 8388608,
           "file": "linux-amd64.tar.gz.part-000",
-          "sha256": "8f5d8e21d603b4e5ac467a0f944220bbfdb9759eb6a035011bf880b277158c13"
+          "sha256": "e8f0b5023bfd0ccac844c92136feb1604c4ecbfd1da9ccdac33e32cc3fc6d5cc"
         },
         {
           "bytes": 8388608,
           "file": "linux-amd64.tar.gz.part-001",
-          "sha256": "c0399202457ccd7d8bc6389a3c4b0a6103a60a5c8f6aaaef0265ff6025360c1a"
+          "sha256": "bf28232c667b95a8f66972b4eba26e230aa0942cd92fc9d5f5845e63142c9d93"
         },
         {
           "bytes": 8388608,
           "file": "linux-amd64.tar.gz.part-002",
-          "sha256": "f6d5412407ef7f6a3a574aae03ada604501dcfe8f4b4302c35ee41baace146ca"
+          "sha256": "f231371ead5c7ee4aaa794293278b7b7d9879fa4a6b5c87965da9d14233b2d3f"
         },
         {
-          "bytes": 841739,
+          "bytes": 879177,
           "file": "linux-amd64.tar.gz.part-003",
-          "sha256": "b207385813669ee9834cd8d414822e695ed27de4869724e5db178300692a3526"
+          "sha256": "eaf9384d79a8ba31cd68de8ea71660621584705d4c7d6a7f8e14b3ee75dcff3d"
         }
       ],
-      "sha256": "552e2c9b37798cd3bc60f638de100948a6d1dad60661e8a0eb3ff693c5350858"
+      "sha256": "4fd9ba0a36bda9db62317e0916f8d29f5e7515cd72cb9806625444db2ae1959d"
     },
     "arm64": {
       "binaries": {
         "xbctl-linux-arm64": {
           "bytes": 6619298,
-          "sha256": "80488316aeb911efd5f6fe12b5ee1e809f0eae419053f2cb422786f1011bdbdf"
+          "sha256": "89778b649f168a9ed79acdec854bd0ac95be454274514434f4a65975b9e39ab6"
         },
         "xboard-node-linux-arm64": {
-          "bytes": 61931682,
-          "sha256": "0cedfe5b3adf4bbc6a00e773ae393444f347965ba085e94f852d045749c7759b"
+          "bytes": 61997218,
+          "sha256": "e4720aa08e5993eec62187c967a0a89fe523a832d2f6eeb06c23c60115d32b73"
         }
       },
-      "bytes": 23426873,
+      "bytes": 23456672,
       "parts": [
         {
           "bytes": 8388608,
           "file": "linux-arm64.tar.gz.part-000",
-          "sha256": "67876fdb9099c302d17b41fc08df9e94e2e7e89de0c959654d2bb21e60a844cf"
+          "sha256": "b759c13a7d00fe48cd0f3b416f3e50830eb9940dd364b4a2484004636cf10fbf"
         },
         {
           "bytes": 8388608,
           "file": "linux-arm64.tar.gz.part-001",
-          "sha256": "faa1959f7412e26438c9c6246709b5d24d2a29ff781ac337664616d61922a1fa"
+          "sha256": "28bdce4a4e165cbf5ab70c1e38b89c1c028ae7f3997f5f86ab0a3a97339f23a3"
         },
         {
-          "bytes": 6649657,
+          "bytes": 6679456,
           "file": "linux-arm64.tar.gz.part-002",
-          "sha256": "62d615a0b89344ca2486013a80e35088fa59b7474554b1a3062c2be33746e0d4"
+          "sha256": "00cd099eb3a3565fbfe078af3234d41f71c78481fcba94fb5986c38742216102"
         }
       ],
-      "sha256": "c5300bbdafbb051e84feaae0e085b89a99f2d13f474ac3a0cee46ddd6d83280c"
+      "sha256": "4034b3a9e26da3f04950b9f1c889b61589365ee9791a96e36975389ab284fb54"
     }
   },
   "format": 1,
@@ -87,9 +87,11 @@
     "agent/go.sum": "5ff09d3f8858746dbf6fdd8fc46b5a496a9c06c068c2c5ea172a48a6b88cade0",
     "agent/go_patched.py": "cfb4c42c1578d755103d3d0ffec154bd3fe24bea22690b23582e6af09c9fe894",
     "agent/install.sh": "a448b1f79b1d8610759df94793102c8b68a72e39bfd55f4db33e8ba2500e0689",
-    "agent/internal/admission/batch.go": "3abf1f4b532261559c2dab55cd71480808a725156215e6c5e8cb5f6f25b9f393",
-    "agent/internal/admission/batch_test.go": "3e0e53318b1557b57edaa394d3d332cd3a64f24d9e272320a16f58cd04859c31",
-    "agent/internal/admission/manager.go": "4aba5f73f950e5e8cfa7a8ccfb393a98c4c965658e369a40bccd6eaf9e782e31",
+    "agent/internal/admission/batch.go": "6cf00759905b7b0d34d2403cc65722258a380c5e79814a7e17ccedd99d278bcd",
+    "agent/internal/admission/batch_test.go": "ed62f2e4d77d9e68566a4add4717c3babdad8823a15ca956b93a03b62bf77f25",
+    "agent/internal/admission/continuity.go": "f5fc885b02ece295a9790214e4d6b4e723146de3fe948df604c51cf4ccdee8e9",
+    "agent/internal/admission/continuity_test.go": "4c7e56f694359d72368314cc7ddc4a7209efd7884d3d232fd74b234f3e7bb3bb",
+    "agent/internal/admission/manager.go": "98452d324ca2bf170a9e7e09a890874acbf53eeaabec53b0a0d81816e6f3f1e6",
     "agent/internal/admission/pressure.go": "04e3b932e626c64cf92f1bdb22b3f78f9b544c51e4d19de97d82548ca972544b",
     "agent/internal/admission/pressure_test.go": "84891f6233759f8d08a6b28bee1a3a4dcc82eaf5652cecd1b8d83d5ba7aff51f",
     "agent/internal/cert/cert.go": "e6c9ae8cc481853e930bf09c86b440a5bb8aca328f7b632b0d6ae7bd8a61e395",
@@ -122,13 +124,15 @@
     "agent/internal/config/config_test.go": "0af0a3b2df25669520ce6006f7199ca958e50c9fc3e5b44b758cc883b0051954",
     "agent/internal/config/standalone.go": "d953cd7bee145b799feed8c35e8f665d4e4e93c0887d9226b97c4f6e3640b4db",
     "agent/internal/config/watcher.go": "a01e5d87aa7407b2502bf9cb9f75925cb0623043fe830fb177434a3af6273c70",
+    "agent/internal/continuity/store.go": "d28745f7ea7adadb0d58ee073c5221cb48b45b886996ce32e09e5e027cb756cc",
+    "agent/internal/continuity/store_test.go": "f896cdf67b05d9752aba34aba20b1e2e90b89130d622ed23bb5e44e9377e0142",
     "agent/internal/controlplane/fresh_test.go": "e55bca34ca0eadad49d707174ac566ddfa63acddbff4283a3628543af39e4ae5",
     "agent/internal/controlplane/local.go": "f19b8327fd4b2efd088710b19cab996cf144b82afd925487215e88e33a08c835",
     "agent/internal/controlplane/local_test.go": "531fb7a9cf98d6f88ed1d5ed9696dc8190d401c53c52c6b14b7daf86e33718e3",
-    "agent/internal/controlplane/machine.go": "266f3ceb08bbaa4d339787d4f75f6b67ba45a852ca3e8d0003811d5499c1eb8d",
+    "agent/internal/controlplane/machine.go": "fee4eb631728c549ddd00bdb39fd1600ac8728aaf40dd0d77e3a31d74dd9898d",
     "agent/internal/controlplane/mailbox.go": "7cec1bab7cb128f8658d59fb867c908df4e79756fa99c03bbe721bb4bf7590b5",
     "agent/internal/controlplane/mailbox_test.go": "dfda36fb5a9fd3b2bdcf3041d424eee48d82c49b6f8e2dad5884dff7de08b5c8",
-    "agent/internal/controlplane/panel.go": "0e442d521ff381c02b19f059d6ecfc622a491c45937d29f018524b8d30463f54",
+    "agent/internal/controlplane/panel.go": "8049959c6ff07fca3079ff479f8cbeda818b93aaff14d92cdc49b3925338985b",
     "agent/internal/controlplane/panel_test.go": "1f944dab5ea321512e52cec7265466755217bd21a228c16b1472d93a49922ee7",
     "agent/internal/controlplane/types.go": "86f615f5c3f5b19df18ad3b73be689d0eed25823d32340d060b901972a230431",
     "agent/internal/kernel/custom_route_compile.go": "eb0c928ee8aee2953b2e2a8703f6ac0805d4d0e2c67adaf9bbb5cd48ca5f7648",
@@ -140,9 +144,10 @@
     "agent/internal/kernel/singbox/config.go": "6e69cb0946726d535c3cbaa4530afc29464b556b2f5c34b7f0c6a09d6eb6e5c1",
     "agent/internal/kernel/singbox/config_test.go": "0ccb5ed6e3ff6f9f29339f9e27fc65c221e24582b29082973c70dc7fe871e0be",
     "agent/internal/kernel/singbox/conntracker.go": "d6fcfdd2fdeac18c767f198d78b289d6ea863a35c7571777acc154b20680b4f6",
+    "agent/internal/kernel/singbox/continuity_test.go": "a5ad628c5774050aebef5e00e27c6be8ed5ee3a2deac00dd36a5c217d527566b",
     "agent/internal/kernel/singbox/origin.go": "a82a87ba2a8abb29e4db46a1cc0e464b5ca5c3ecad7aff849179a14c710d1e0d",
     "agent/internal/kernel/singbox/origin_test.go": "1bb3d8c2f7f58bdd4121abf77c2b4e22a89f413d12aed71fe73f30567ba4585b",
-    "agent/internal/kernel/singbox/singbox.go": "89b89deb781f441667e4862b8efb233b846b2a072ded00acdb3739fef3f74267",
+    "agent/internal/kernel/singbox/singbox.go": "262e8204871de7b9cc8f49d8be3959796d59cdfb0ec945c60ab7d37162e24368",
     "agent/internal/kernel/singbox/singbox_test.go": "50332631bef00d7cd555c84574dde6fe206c54c546b9ede53fcc7765b120aad3",
     "agent/internal/kernel/singbox/udp_liveness_test.go": "af53018ee818b496505ea66456f17e928509f9e32734d9821fcbe82d6fd973af",
     "agent/internal/kernel/singbox/warp_reload_test.go": "a65ea8f915dade2fbd041588f2bbd75b371a2b3dbbf0749dd249a46bc6e488c1",
@@ -150,7 +155,7 @@
     "agent/internal/kernel/uuid_rotation_test.go": "e4cb6aab7966148ff19ac140d1a31ac3dfb9d185d4a1b764ced29d55cbe67c0b",
     "agent/internal/kernel/warp_integration_test.go": "9bed5b70237938577044ed010dbca04734f9e21c7f743135cb78e16f0835e639",
     "agent/internal/kernel/xray/admission_lifecycle_test.go": "037d660e2c8a81f117f82f746c573cda1118206dcfe5a29cf449f90cfea5a1ec",
-    "agent/internal/kernel/xray/admission_ws_test.go": "752fd894b66294c01e5ab2439ba89b6b8c61b10d5b8c655bc5af7edb46eb7289",
+    "agent/internal/kernel/xray/admission_ws_test.go": "fce9cc51d3bc2e80ff1cbaecabcc2bea5ecbc5c629ed507da61193bb64bb424d",
     "agent/internal/kernel/xray/config.go": "23b1fe9ddfc9421ae47cb61df18faf6f3d4075a8d5a88037c7444349927e22c1",
     "agent/internal/kernel/xray/config_test.go": "eefed1724fe34ea78f916cc75f0e25058bb17bc5ef6f490a9307ee9082c15fea",
     "agent/internal/kernel/xray/dispatcher.go": "7cc9a3fb333f7c7509a6283d1ba510e6c35d3749b4c1065cb584852ee49c6d66",
@@ -162,7 +167,7 @@
     "agent/internal/kernel/xray/udp_liveness_test.go": "4cb06ea68bcbfce833d629c50257cab0c8c6bc3570205118b9571ce4ff648b55",
     "agent/internal/kernel/xray/uuid_rotation_test.go": "e3be676bdd56ad141ae64cd74f7402d62c021e5b6d0032973c75178639e61aff",
     "agent/internal/kernel/xray/warp_test.go": "64e274537185ee0d07b6396594c1eb5ee979dde329e87175c301a733b7d1f703",
-    "agent/internal/kernel/xray/xray.go": "77793ec5f38992656ed5bc140b15ec3097af1788e8f4fdc8fe601a423a18a3c3",
+    "agent/internal/kernel/xray/xray.go": "750aa867c130ca86127fbba3996376ab4cc560be51a10c7fa05be6d53b95b782",
     "agent/internal/kernel/xray/xray_test.go": "5c5be8114b3803c649d1ee41019d8b000f704d975cacea07dbc343ced8635c37",
     "agent/internal/limiter/limiter.go": "70b0458c98d4cead52d376ff955ef8099e315f9d08bef1c33678931f2f22b8cc",
     "agent/internal/limiter/limiter_test.go": "b8461b201e92c2a29365ed454000330f6ae304a8bcaec2163d6a06e4ba8c9968",
@@ -170,7 +175,8 @@
     "agent/internal/limiter/speedtracker_test.go": "a2db4705a297c4c92c7b0aed725cd5419288d564bc5bc8d40f7e10544bbab2ba",
     "agent/internal/liveness/idle.go": "4d769ed7019e5b27d2c7afab2bc90e11c3457deddc77dd4668648fc34a5966f6",
     "agent/internal/liveness/idle_test.go": "7abd1d8e2bdc4e9a49858c3e9fd6b296e3f1c15354f282f9121860d73f60f016",
-    "agent/internal/machine/machine.go": "86b3a0387bcbd423549b6d5ccb0e32772a7f56a9d9c2a602659e52ad29acca98",
+    "agent/internal/machine/continuity_test.go": "b90234f9f5c5fa4b7b11a9883954f8112699fc43e8598900c15b4df8ecbdcac7",
+    "agent/internal/machine/machine.go": "82e2431da425bbeb16e450f8d80c4bc64f9e938aeb6c0a02df40af1a12066f8c",
     "agent/internal/machine/sync.go": "0ade94765b490d993563cb1a6059f5fa54390e5c384ec639603d2d4c084ff54b",
     "agent/internal/model/canonical.go": "de4c0c441a06c5700a2681f1ae4099702541e4e46ac637a31f9b22ab444c34d5",
     "agent/internal/model/custom_config_tags.go": "fe47d609078dd52f3d219f0f02465a628207e8349a7568c54b85e1d5806246bd",
@@ -185,11 +191,11 @@
     "agent/internal/model/kernel-capabilities.json": "91722709f9e1346e07fa21d9e29d41ae16b49890b48b6ea65ac7a7f2682866c4",
     "agent/internal/model/kernel_capabilities.go": "16056f97cef3c8d60d7ed90d2df1cbb594a0ee470f45cf3dd168f81bf87ac719",
     "agent/internal/model/kernel_capabilities_test.go": "368272942c0f2e4b53072ffa56597a7fd1d9835bec295fee7213206b23142332",
-    "agent/internal/model/panel.go": "ba627f33ac81e025835d041d8fe097dfa81889c31d3c7129aab408f846837991",
+    "agent/internal/model/panel.go": "c80b4d0bcccf022c99a2ab9d7ac75a3334ff9824715641aa3679b856447a5555",
     "agent/internal/model/panel_test.go": "bba03ffc5ae5d2623c14c2edac825003b432c6a41776e438efb85c8ddc7b8eb7",
     "agent/internal/model/standalone.go": "0f989225b0db76492a6338dae6b129532d24785d960be91d342ea12eb109fade",
     "agent/internal/model/standalone_test.go": "70426404fb563f38ae0e160c7e9361db5e478ff16706ab1c290dd6ace5b6ce93",
-    "agent/internal/model/types.go": "d0e1d095428fe71a82ffa3181fa3823448dd44bc633878bb5beed79763cb9abe",
+    "agent/internal/model/types.go": "99481e89da5be3e8239947cbd00a1780aa3541c5b07beaf0c3a82aed89b17315",
     "agent/internal/model/validate.go": "249c0c62d7d08ed7e2878fc25cfbed33b58c1d7ce6b5ff8a43a24e0082099218",
     "agent/internal/model/warp.go": "0497da1f20a98e8de1f8f9e6cc8531e3d8ae761c3ed2a375f344bdaae6e4c270",
     "agent/internal/model/warp_test.go": "7854f5a75965b678d82df8a125f86cff781e60e5cbab39e95c3a7cebe8c0f3f6",
@@ -197,27 +203,33 @@
     "agent/internal/nlog/nlog.go": "211142223c7708793c2ccf26bcb3aa3de1ce1c8f64ca18617b1928ee482dfdfb",
     "agent/internal/origin/registry.go": "cc7dc77004ad7131f142f54b014c43cba47e9dfc83069a0aea8a099e242d8555",
     "agent/internal/origin/registry_test.go": "7bbe204c6eee2f85cfe9a6500479e76946a644eb9450e6d6fa9f6bcca55362e5",
-    "agent/internal/panel/client.go": "6223cd521376c33524ffcb4fe5a254e95ad73d1e18fbb423bda2b9ede3c6d638",
+    "agent/internal/panel/client.go": "fa66f2f632abfc62a18e227c316189ad072031ca04ccb30878a6023cc2817cd4",
     "agent/internal/panel/client_test.go": "19f6b523fd97d290cfa7af758e6c9231eaeec7856992595f96884c1e8b0c448d",
-    "agent/internal/panel/lease_batch.go": "949c50ea9d2f1a979dee432db6e8dd9687c7e8f96f50be0a9cf144d9d0cd1d1e",
-    "agent/internal/panel/lease_batch_test.go": "4319acbb5481043cb8aa2906471e2117910a22fdbe3007401887bb018702e3ab",
+    "agent/internal/panel/lease_batch.go": "29879728094212fb39ad5052e63773eb6b914559f5f5d5022af28fceb9eea26b",
+    "agent/internal/panel/lease_batch_test.go": "503e4fa88647bd8986e89d8cf4e1161494e6a5c99aff2cab0ebc9d2063e5df8c",
     "agent/internal/panel/lease_pressure_test.go": "898a0391ec1d5519ab14cc153cad7d4239a1e1650bc406da4b80231ee1264de1",
     "agent/internal/panel/machine_status_test.go": "2fdb47047ff898f73671299e72d9ff47f5f29c5144029f26baaf556817ea8060",
-    "agent/internal/panel/types.go": "874229680e4b8361c62ee5fa17c53a5b66e50c49e7c3e91dfb384b4d4028c93a",
+    "agent/internal/panel/traffic_receipt_test.go": "1c522eb31ab5bbebcd1179ac3fb077d98ee1625ace630a03af34b4ea70c54ce7",
+    "agent/internal/panel/types.go": "821088ad8eb35b05e6e5263090e84ef993addf5c41ae0eca48ccbf808a9fc34f",
     "agent/internal/panel/types_test.go": "3e2d2d835ea1b9939ea773d489e275e524453554720985fa40d69e2f486fccc1",
     "agent/internal/panel/ws.go": "dda733ec1976ce415ce7d7a6e5222d16e10cf22df53871a40eafe8ed5456c0a5",
     "agent/internal/panel/ws_test.go": "8a570638d05c345112ef4317589018d7f9521481bf78a20a2f43c695283fbc5d",
     "agent/internal/runtimecontrol/control.go": "9df5c694f6d05c340a20b4192108de2738cd458281b134b09b38d706b41966ab",
     "agent/internal/runtimecontrol/control_test.go": "c01aac04abc2d05ea40839506e6d6b9122ccac766753b3a2f22680f5d2985c07",
+    "agent/internal/service/continuity.go": "21b69738e4dca5136ea807283c5f19b77f075dbf58f51d0f5bb077d2aa92481d",
+    "agent/internal/service/continuity_test.go": "acd10d25291ce475b9e99d4b1f8f15e2dec2d27dbe0f3c11928c3100076ecced",
     "agent/internal/service/first_users_test.go": "3f2dca069ca771c2790d9c236b5ad2e9e920a93f49c5b2df000db4b3e004accd",
-    "agent/internal/service/service.go": "abba4a361d88e17a169ea07236377f1342b322dbc48b20460408e3e6b94a4981",
+    "agent/internal/service/service.go": "65e61ec4042896f3ad0d00caa3a2da919c3f67ebc042538a9df061bf6fc7f1e9",
     "agent/internal/service/service_test.go": "a320ca309e8dfd45ff3aaacf4dd5cdfd6d64c8521f94c3d1af0588d8300ff0ec",
-    "agent/internal/service/sync.go": "50e00ddc1589a049d01e828759af2bbd3b2a49cd5833f7c0ac954b1a25065289",
+    "agent/internal/service/sync.go": "d6aee3347a4cd266cdacca92e8274e1514332d2b67504ebb18640c1dc9eb1f11",
     "agent/internal/service/sync_test.go": "259ff4c8bd14a5607804b2e33ddbf2200bc287ec97b48c7103b0f6fa14f55f2a",
+    "agent/internal/service/traffic_journal_test.go": "4ac9954dbca1f94f29d81937ab6a8f330fd549a324df1aec8399875eccff8daf",
     "agent/internal/service/uuid_rotation_test.go": "638ab458fa581860ef0b84b9bb6863d890513f519fc7f56249532880f19605d9",
-    "agent/internal/tracker/generations.go": "3e69300a57c012b5c1b7ba91dd8c811d4f3a2054ede86b6a8eb55269ff32d0b2",
+    "agent/internal/tracker/generations.go": "7bef9f3d61d3e88e41e391b194b6c06524a837382620327800f4771c6abfde46",
     "agent/internal/tracker/generations_test.go": "e9ad36d35436bfd43cae142db21726b723fb096003c174d333239c0b4decf516",
-    "agent/internal/tracker/tracker.go": "d1f51c7919e2290d887848b8060b07b2f030f9bca0a76831a08b9bb037b3aa94",
+    "agent/internal/tracker/journal.go": "501680ba5f108c40844b228284c72d2c8a3e474a17e4b619a2d0cb2e567d2197",
+    "agent/internal/tracker/journal_test.go": "60043e9a8c1bdad29cebf53a2707523a14004c738a2e4f017368ffa87f951cdf",
+    "agent/internal/tracker/tracker.go": "f474b7202443429786972950673b327dca4d19978787ec68848dcd3308105027",
     "agent/internal/tracker/tracker_test.go": "2a05026190894f66ea02f978796f9ad88201edab78b77c8c26a3ae0830d6abd1",
     "agent/xray-patches/README.md": "89d1c9b2411d352ca9999f41d4132cbe8d47ebdb945adf32bbaaf225d65a9fc9",
     "agent/xray-patches/manifest.json": "fce6e063c210897fa9bf46f20e95e1ab6130eeaa341c2e146c01a6529abbbb18",
@@ -225,9 +237,9 @@
     "agent/xray-patches/ss2022-dispatchlink.patch": "08d36c6da2e10b4aa218032b45d5de61ac4227bf10f3603bb2d860d0707d4794",
     "agent/xray-patches/test_prepare.py": "e72ec26620e4b78b1cef4bba3aeaddd9bbc7ee04e86067bb1145e0bcf640d025",
     "scripts/agent-artifacts.php": "9b510b05570d2439cd23ab23aa514d7e4fb5fc5035b4a6cbf7aab9e5ab6622fa",
-    "scripts/build-agent-from-source.sh": "b2fe2222b87dad2b4bc44f1982ef015d31b64ea2dbd3c59558e8bea4a158f735",
+    "scripts/build-agent-from-source.sh": "cae346b794c388805a77272aadf753251aca9046497646d30e3340039f1095f6",
     "scripts/build-agent.sh": "a740c3ff5ff2689ca123f5f96b94ef26981d5fb6c89fa97034204cb7790307fe",
-    "scripts/package-agent.py": "e3fe778f29d3f2869b2ab1e6abe06d2340b3298e63227ff8dcce172b489d2ea9"
+    "scripts/package-agent.py": "683d7255bceac56172a65575043dc4dd3033637f13c8a7ee4f95f4902735203b"
   },
-  "version": "panel-speedbox-http-obfs-uuid-v1-node-sync-v1-subscription-generation-v1-lease-batch-v1-lease-pressure-v1-ss2022-dispatchlink-v1"
+  "version": "panel-speedbox-http-obfs-uuid-v1-node-sync-v1-subscription-generation-v1-lease-batch-v1-lease-pressure-v1-ss2022-dispatchlink-v1-traffic-journal-v1-offline-policy-v1"
 }

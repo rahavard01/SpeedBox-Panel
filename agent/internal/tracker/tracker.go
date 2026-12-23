@@ -6,6 +6,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cedar2025/xboard-node/internal/nlog"
 )
@@ -52,10 +53,6 @@ type Tracker struct {
 	// Readers load this pointer without any lock.
 	live atomic.Pointer[snapshot]
 
-	// aliveIPsBuf is a reusable buffer for FlushAliveIPs output.
-	// Avoids allocating a new map+slice every 60s.
-	aliveIPsBuf map[int][]string
-
 	// lastAliveIPsHash detects changes to avoid duplicate reports.
 	lastAliveIPsHash string
 }
@@ -64,7 +61,6 @@ func New() *Tracker {
 	t := &Tracker{
 		lastSeen:       make(map[int][2]int64),
 		pendingTraffic: make(map[int][2]int64),
-		aliveIPsBuf:    make(map[int][]string),
 		generations:    make(map[int]uint64),
 		pendingBatches: make(map[trafficKey]*TrafficBatch),
 	}
@@ -91,6 +87,7 @@ func (t *Tracker) Process(
 	defer t.mu.Unlock()
 
 	var cycleIn, cycleOut int64
+	at := time.Now().Unix()
 
 	for uid, cum := range cumTraffic {
 		prev := t.lastSeen[uid]
@@ -112,7 +109,7 @@ func (t *Tracker) Process(
 			cur[0] += deltaUp
 			cur[1] += deltaDown
 			t.pendingTraffic[uid] = cur
-			t.accumulateBatch(uid, deltaUp, deltaDown)
+			t.accumulateBatch(uid, deltaUp, deltaDown, at)
 
 			cycleOut += deltaUp
 			cycleIn += deltaDown
@@ -166,7 +163,7 @@ func (t *Tracker) HasTraffic() bool {
 }
 
 // FlushAliveIPs returns per-user alive IPs.
-// Reuses internal buffer. Returns nil if unchanged.
+// Returns an independent map, or nil if unchanged.
 func (t *Tracker) FlushAliveIPs() map[int][]string {
 	s := t.live.Load()
 
@@ -183,25 +180,18 @@ func (t *Tracker) FlushAliveIPs() map[int][]string {
 
 	t.lastAliveIPsHash = currentHash
 
-	// Clear old buffer entries.
-	for k := range t.aliveIPsBuf {
-		delete(t.aliveIPsBuf, k)
-	}
-
-	// Fill buffer from snapshot.
+	// Device reporting and the asynchronous HTTP sender can overlap.
+	// Never reuse a map while a previous caller is still serializing it.
+	result := make(map[int][]string, len(s.aliveIPs))
 	for uid, ips := range s.aliveIPs {
-		buf := t.aliveIPsBuf[uid]
-		if buf == nil {
-			buf = make([]string, 0, len(ips))
-		}
-		buf = buf[:0]
+		buf := make([]string, 0, len(ips))
 		for ip := range ips {
 			buf = append(buf, ip)
 		}
-		t.aliveIPsBuf[uid] = buf
+		result[uid] = buf
 	}
 
-	return t.aliveIPsBuf
+	return result
 }
 
 // calcAliveIPsHash computes a deterministic hash for change detection.
@@ -249,29 +239,11 @@ func (t *Tracker) CurrentOnline() map[int]int {
 	return cp
 }
 
-// RestoreAliveIPs merges alive IPs back in (used when push to panel fails).
-// Note: this operates on the buffer, which will be overwritten next Process().
-func (t *Tracker) RestoreAliveIPs(data map[int][]string) {
+// On failure retry the latest live snapshot, without reviving stale addresses.
+func (t *Tracker) RestoreAliveIPs(_ map[int][]string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	for uid, ipList := range data {
-		ips := t.aliveIPsBuf[uid]
-		if ips == nil {
-			ips = make([]string, 0, len(ipList))
-		}
-		// Use map for O(n) dedup instead of O(n²) linear search
-		existMap := make(map[string]struct{}, len(ips)+len(ipList))
-		for _, existing := range ips {
-			existMap[existing] = struct{}{}
-		}
-		for _, ip := range ipList {
-			if _, exists := existMap[ip]; !exists {
-				ips = append(ips, ip)
-				existMap[ip] = struct{}{}
-			}
-		}
-		t.aliveIPsBuf[uid] = ips
-	}
+	t.lastAliveIPsHash = ""
+	t.mu.Unlock()
 }
 
 // LogStats logs current tracking statistics.
@@ -312,4 +284,12 @@ func copyTrafficMap(src map[int][2]int64) map[int][2]int64 {
 		dst[k] = v
 	}
 	return dst
+}
+
+// LastBytes is a conservative baseline from the last normal traffic sample.
+func (t *Tracker) LastBytes(uid int) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	row := t.lastSeen[uid]
+	return row[0] + row[1]
 }

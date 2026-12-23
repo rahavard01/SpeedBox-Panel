@@ -17,10 +17,27 @@ use Tests\TestCase;
 
 abstract class ReservationTestCase extends TestCase
 {
+    protected function sustainedOverlap(string $kind, object $user, int $first, int $second): void
+    {
+        $now = time();
+        foreach ([$first => 25, $second => 20] as $id => $age) {
+            (new \App\Services\VpnCountryActivity($kind, $id))->forAccount($user);
+            $keys = match ($kind) {
+                'wireguard' => DB::table('speedbox_wireguard_peers')->where('instance_id',$id)->pluck('public_key')->all(),
+                'outline' => DB::table('speedbox_outline_profiles')->where('instance_id',$id)->pluck('identity')->all(),
+                default => null,
+            };
+            foreach ([$now-$age, $now] as $at) {
+                \App\Services\VpnCountryActivity::observe($kind, $id, $keys ? array_fill_keys($keys,$at) : [$user->id=>1], $at);
+            }
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
         (require database_path('migrations/2025_01_01_000000_create_speedbox_core_tables.php'))->up();
+        (require database_path('migrations/2026_12_19_000002_vpn_countries.php'))->up();
         (require database_path('migrations/2026_10_09_000002_add_system_configuration_support.php'))->up();
         (require database_path('migrations/2026_10_11_000001_create_account_operation_history.php'))->up();
         Schema::table('v2_user', function (Blueprint $table) {

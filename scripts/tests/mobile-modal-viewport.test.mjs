@@ -26,6 +26,8 @@ try{
    window.fetch=async()=>({ok:true,json:async()=>({data:[],meta:{kernel_capabilities:{protocols:{shadowsocks:['singbox','xray']},features:{}}}})});
    window.globalScrolls=0;window.elementScrolls=0;const old=HTMLElement.prototype.scrollIntoView;HTMLElement.prototype.scrollIntoView=function(...args){window.elementScrolls++;return old.apply(this,args);};const scroll=window.scrollTo;window.scrollTo=(...args)=>{window.globalScrolls++;return scroll.apply(window,args);};
   });
+  for (const name of ['jalali-calendar','wireguard']) await page.addScriptTag({content:read('public/speedbox/'+name+'.js')});
+  await page.addStyleTag({content:read('public/speedbox/list-layout.css')});
   await page.addScriptTag({content:read('public/speedbox/node-editor.js')});await page.addScriptTag({content:read('public/speedbox/infrastructure.js',source)});
   await page.evaluate(()=>{window.session=SpeedboxInfrastructure.mount(document.querySelector('#root'),{view:'nodes',router:{replace(){},push(){}},notify:{error:e=>errors.push(e),notif(){}}});});
   await page.locator('#addNode:not(:disabled)').click();

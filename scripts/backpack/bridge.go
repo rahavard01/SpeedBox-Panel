@@ -18,9 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/backpack/backpack/config"
 	"github.com/backpack/backpack/internal/app"
 	"github.com/backpack/backpack/internal/metrics"
 	"github.com/backpack/backpack/internal/tunnel/l3"
+	"github.com/backpack/backpack/internal/utils/network"
 	"github.com/sirupsen/logrus"
 )
 
@@ -42,6 +44,8 @@ type SpeedboxRequest struct {
 	Port        int              `json:"port"`
 	Ports       string           `json:"ports"`
 	UDP         bool             `json:"udp"`
+	PortProtocol string          `json:"port_protocol,omitempty"`
+	Encryption  string           `json:"encryption,omitempty"`
 	Enabled     *bool            `json:"enabled,omitempty"`
 	LocalIP     string           `json:"local_ip"`
 	PeerIP      string           `json:"peer_ip"`
@@ -391,6 +395,9 @@ func sbApply(r SpeedboxRequest) (any, error) {
 				return nil, err
 			}
 		}
+		if err = sbConfigureReverse(&spec, r); err != nil {
+			return nil, err
+		}
 		if err = sbConfigureCDN(&spec, r.CDN); err != nil {
 			return nil, err
 		}
@@ -412,6 +419,43 @@ func sbApply(r SpeedboxRequest) (any, error) {
 		return nil, fmt.Errorf("unsupported tunnel kind")
 	}
 	return sbStatus(r)
+}
+
+// sbConfigureReverse applies only settings the selected transport can honor.
+// The legacy UDP checkbox remains the fallback for already saved tunnels.
+func sbConfigureReverse(spec *TunnelSpec, r SpeedboxRequest) error {
+	if r.PortProtocol != "" {
+		switch r.PortProtocol {
+		case config.PortsTCP, config.PortsBoth, config.PortsUDP:
+		default:
+			return fmt.Errorf("invalid forwarded port protocol")
+		}
+		if r.Swapped {
+			// The private carrier itself always needs UDP. These settings
+			// describe the user-facing forwarded ports, not this link.
+			if r.PortProtocol == config.PortsUDP {
+				return fmt.Errorf("UDP-only forwarding needs a normal reverse tunnel")
+			}
+		} else if sbManagedTransport(r.Transport) && r.PortProtocol != config.PortsTCP ||
+			r.Transport == "udp" && r.PortProtocol != config.PortsUDP {
+			return fmt.Errorf("forwarded port protocol conflicts with the transport")
+		} else {
+			spec.SetPortProtocol(r.PortProtocol)
+		}
+	}
+	if r.Encryption != "" {
+		if r.Encryption == config.EncNone ||
+			(sbManagedTransport(r.Transport) && r.Encryption != config.EncStealth && r.Encryption != config.EncStealthPlus) ||
+			!config.EncryptionAllowed(config.TransportType(spec.Transport), r.Encryption) ||
+			(spec.Encryption.Encrypted() && spec.Encryption.EncryptionMode() != r.Encryption) {
+			return fmt.Errorf("encryption is incompatible with the selected transport")
+		}
+		spec.SetEncryption(r.Encryption)
+	}
+	if spec.Encryption.Encrypted() {
+		spec.PeerAuth = network.PeerAuthRequired
+	}
+	return nil
 }
 
 // Desired boot state belongs to the panel, independently of current activity.
@@ -510,6 +554,9 @@ func sbSwappedSpecs(r SpeedboxRequest) (TunnelSpec, l3Spec, error) {
 	}
 	carrier, err := specFromNew(form)
 	if err != nil {
+		return TunnelSpec{}, l3Spec{}, err
+	}
+	if err = sbConfigureReverse(&carrier, r); err != nil {
 		return TunnelSpec{}, l3Spec{}, err
 	}
 	if err = sbConfigureCDN(&carrier, r.CDN); err != nil {

@@ -21,7 +21,7 @@ window.SpeedboxEmergencyConfigs = {
         </article>
         <article class="panel-card emergency-list-panel">
           <div class="panel-head emergency-list-head"><div><h2>کانفیگ‌های اضطراری <span class="emergency-total">${number(rows.length)}</span></h2><p class="emergency-note">استفاده از این کانفیگ‌ها موجب کسر ترافیک اکانت کاربران نخواهد شد. (این کانفیگ‌ها مخصوص شرایط اضطراری هستند.)</p></div><button type="button" class="button primary" data-emergency-action="add">${icon('plus')} افزودن کانفیگ</button></div>
-          ${rows.length ? `<div class="emergency-list">${rows.map(card).join('')}</div>` : `<div class="emergency-empty"><span class="emergency-empty-icon">${icon('life-ring')}</span><strong>هنوز کانفیگی ثبت نشده است</strong><span>برای اضافه کردن لینک، «افزودن کانفیگ» را بزنید.</span></div>`}
+          ${rows.length ? `<div class="emergency-list">${rows.map(card).join('')}</div>` : `<div class="emergency-empty"><span class="emergency-empty-icon">${icon('life-ring')}</span><strong dir="rtl">هنوز کانفیگی ثبت نشده است</strong><span>برای اضافه کردن لینک، «افزودن کانفیگ» را بزنید.</span></div>`}
         </article>
       </div>`;
     }
@@ -40,7 +40,7 @@ window.SpeedboxEmergencyConfigs = {
     }
 
     async function load() {
-      if (!root.querySelector('.emergency-page')) root.innerHTML='<div class="loading" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span>در حال دریافت اطلاعات…</span></div>';
+      if (!root.querySelector('.emergency-page')) root.innerHTML='<div class="loading" role="status"><span class="panel-feedback" dir="rtl"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span class="panel-feedback__text">در حال دریافت اطلاعات</span><span aria-hidden="true">...</span></span></div>';
       const result = await api('/emergency-configs');
       if (disposed) return;
       rows = result.data || [];

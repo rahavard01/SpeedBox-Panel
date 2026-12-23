@@ -376,3 +376,17 @@
  .tunnel-result-method>div{gap:4px}
  .tunnel-result-method .tunnel-badge{font-size:9px;line-height:13px;padding:2px 4px}
 }
+
+@media (max-width:767px) {
+  .speedbox-infrastructure-overlay .tunnel-modal .tunnel-result-row > .button {
+    grid-column:1/-1; grid-row:auto; width:100%; min-width:0; max-width:none; min-height:40px;
+  }
+  .tunnel-modal .tunnel-result-method { grid-column:1/-1; grid-template-rows:auto auto; }
+  .speedbox-infrastructure-overlay .tunnel-modal .tunnel-result-filters {
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;
+  }
+  .speedbox-infrastructure-overlay .tunnel-modal .tunnel-result-filters > .button {
+    display:inline-flex; align-items:center; justify-content:center;
+    min-width:0; min-height:40px; padding-inline:2px; font-size:11px;
+  }
+}

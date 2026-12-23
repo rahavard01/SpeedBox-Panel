@@ -141,7 +141,7 @@
  .speedbox-infrastructure-overlay .tunnel-modal .network-port-pair .field>label{font-size:10px;text-align:center;white-space:normal}
  .network-map-actions{align-self:end}
  .speedbox-infrastructure-overlay .tunnel-modal .network-map-actions>.button{padding:6px 8px;font-size:10px}
- .speedbox-infrastructure-overlay .tunnel-modal [data-tunnel-setup] .tunnel-advanced .field{grid-template-columns:minmax(145px,1fr) minmax(70px,1fr)}
+ .speedbox-infrastructure-overlay .tunnel-modal [data-tunnel-setup] .tunnel-advanced .field{grid-template-columns:minmax(0,1fr);gap:8px}
 }
 .speedbox-infrastructure .tunnel-workspace .tunnel-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:14px;padding:0;border:0;margin:0;min-width:0}
 .speedbox-infrastructure .tunnel-toolbar>.network-filters.segmented{flex:0 1 auto;max-width:none;margin:0;justify-self:auto}
@@ -229,7 +229,7 @@
  .speedbox-infrastructure-overlay .tunnel-modal .wat-editor .wat-map .field{grid-template-columns:minmax(0,1fr)}
  .speedbox-infrastructure-overlay .tunnel-modal .wat-map .field>label{font-size:10px}
 }
-@media(min-width:769px){.speedbox-infrastructure-overlay .tunnel-modal .wat-editor select.infrastructure-native-select{width:1px!important;min-width:0!important;height:1px!important;min-height:0!important}}
+@media(min-width:768px){.speedbox-infrastructure-overlay .tunnel-modal .invoice-custom-select > select.infrastructure-native-select{width:1px!important;min-width:0!important;height:1px!important;min-height:0!important}}
 
 .speedbox-infrastructure-overlay .modal-backdrop:has(.tunnel-modal){overflow-anchor:none}
 

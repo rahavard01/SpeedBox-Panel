@@ -430,6 +430,7 @@ class WalletController extends Controller
         return [
             'id' => (int) $topup->id,
             'amount_irt' => (int) $topup->amount_irt,
+            'campaign_gift' => \App\Services\Growth\PartnerCampaigns::paymentGift($topup, 'card'),
             'payable_amount_irt' => (int) $topup->payable_amount_irt,
             'payable_amount_rial' => (int) $topup->payable_amount_irt * 10,
             'unique_extra' => (int) $topup->unique_extra,
@@ -751,6 +752,7 @@ class WalletController extends Controller
         return [
             'id' => $topup->id,
             'amount_irt' => $topup->amount_irt,
+            'campaign_gift' => \App\Services\Growth\PartnerCampaigns::paymentGift($topup, 'crypto'),
             'asset' => $topup->asset,
             'network' => $topup->network,
             'wallet_address' => $topup->wallet_address,

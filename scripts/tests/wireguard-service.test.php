@@ -13,19 +13,21 @@ $app->instance('config',new Repository(['database'=>['default'=>'sqlite','connec
 Facade::setFacadeApplication($app);
 $app->register(Illuminate\Events\EventServiceProvider::class);$app->register(Illuminate\Database\DatabaseServiceProvider::class);
 $app->register(Illuminate\Encryption\EncryptionServiceProvider::class);$app->register(Illuminate\Cache\CacheServiceProvider::class);$app->boot();
+$app->instance(Illuminate\Contracts\Bus\Dispatcher::class, new Illuminate\Support\Testing\Fakes\BusFake(new Illuminate\Bus\Dispatcher($app)));
 foreach(['v2_user','v2_plan','panel_tariff_groups'] as $table) Schema::create($table,function(Blueprint $t)use($table){$t->id();if($table==='v2_user'){$t->integer('u')->default(0);$t->integer('d')->default(0);$t->integer('t')->default(0);$t->integer('transfer_enable')->default(1000);$t->integer('expired_at')->nullable();$t->boolean('banned')->default(false);$t->integer('device_limit')->default(2);$t->integer('speed_limit')->default(5);$t->integer('updated_at')->default(0);}});
+(require __DIR__.'/../../database/migrations/2026_10_08_000001_create_speedbox_infrastructure_tables.php')->up();
 $m=require __DIR__.'/../../database/migrations/2026_11_16_000001_add_independent_wireguard.php';$m->up();
 $native=require __DIR__.'/../../database/migrations/2026_11_16_000002_add_native_wireguard_path.php';$native->up();
 $checks=0;function yes($c,$msg){global $checks;if(!$c)throw new RuntimeException($msg);$checks++;}
 function rejects(callable $f,string $class){try{$f();}catch(Throwable $e){yes($e instanceof $class,'wrong exception: '.get_class($e).' '.$e->getMessage());return;}throw new RuntimeException('expected '.$class);}
-Schema::create('speedbox_subscription_reservations',function(Blueprint $t){$t->id();$t->integer('reserved_user_id')->nullable();});
+Schema::create('speedbox_subscription_reservations',function(Blueprint $t){$t->id();$t->integer('reserved_user_id')->nullable();$t->boolean('trigger_on_quota')->default(false);});
 $service=new WireGuardService;
 $i=WireGuardInstance::create(['name'=>'test','managed_server_id'=>1,'interface'=>'sbw1','network'=>'10.87.1.0/24','listen_port'=>51820,'mode'=>'direct','endpoint_host'=>'vpn.example.org','endpoint_port'=>51820,'dns'=>['1.1.1.1'],'mtu'=>1380,'enabled'=>true,'public_key'=>base64_encode(random_bytes(32)),'status'=>'ready','last_synced_at'=>now()]);
 $id=DB::table('v2_user')->insertGetId(['service_type'=>'wireguard','wireguard_instance_id'=>$i->id,'expired_at'=>time()+3600]);$u=DB::table('v2_user')->find($id);
 $p=$service->provision($u);yes($p->address==='10.87.1.2','first peer address');yes($service->provision($u)->id===$p->id,'creation retry must not allocate another key');
 $q=DB::table('speedbox_wireguard_peers')->find($p->id);yes($q->private_key!==$p->private_key,'private key encrypted at rest');yes(!isset($p->toArray()['private_key']),'private key hidden in JSON');
-$p2=DB::transaction(fn()=>$service->newPeer($i,$u,'device2'));yes($p2->address==='10.87.1.3','unique address');
-rejects(fn()=>DB::transaction(fn()=>$service->newPeer($i,$u,'overflow')),DomainException::class);
+$p2=WireGuardPeer::where('user_id',$id)->orderBy('id')->get()->last();yes($p2->address==='10.87.1.3','unique address');
+rejects(fn()=>DB::transaction(fn()=>$service->newPeer($i,$u,'overflow')),Symfony\Component\HttpKernel\Exception\HttpException::class);
 $report=['peers'=>[$p->public_key=>['rx'=>200,'tx'=>300,'handshake'=>time()],$p2->public_key=>['rx'=>10,'tx'=>20,'handshake'=>0]]];
 $service->ingest($i,$report);$service->ingest($i,$report);$u=DB::table('v2_user')->find($id);yes($u->u===210&&$u->d===320,'duplicate report charged once and all peers share quota');
 $policy=$service->policy($i);yes($policy['accounts'][$id]['ceiling']===1000,'remote ceiling anchored to acknowledged totals');
@@ -42,9 +44,11 @@ Schema::create('test_wallets',function(Blueprint $t){$t->id();$t->integer('balan
 
 $old=$p->public_key;[$priv,$pub]=WireGuardService::keyPair();$p->update(['retired_keys'=>[$old],'public_key'=>$pub,'private_key'=>$priv]);
 $rotated=$report;$rotated['peers'][$pub]=['rx'=>15,'tx'=>25,'handshake'=>time()];$service->ingest($i,$rotated);$u=DB::table('v2_user')->find($id);
+$history=DB::table('v2_stat_user')->where('user_id',$id);
+yes($history->sum('u')===225 && $history->sum('d')===345,'history includes both peers across rotation and quota reset');
 yes($u->u===15&&$u->d===25,'rotated keys preserve old totals and charge only new traffic');
 yes(($service->policy($i)['retired'][$old]??null)===$id,'old keys remain in quota accounting after revocation');
-Schema::create('speedbox_managed_servers',function(Blueprint $t){$t->id();$t->string('host');});DB::table('speedbox_managed_servers')->insert([['id'=>10,'host'=>'iran.example.org'],['id'=>1,'host'=>'foreign.example.org']]);
+DB::table('speedbox_managed_servers')->insert([['id'=>10,'name'=>'ingress','host'=>'iran.example.org'],['id'=>1,'name'=>'exit','host'=>'foreign.example.org']]);
 $td=['mode'=>'tunnel','ingress_server_id'=>10,'managed_server_id'=>1,'link_network'=>'10.250.1.0/30','tunnel_port'=>51821,'endpoint_host'=>'iran.example.org','mtu'=>1280];$service->validateTunnel($td);yes(true,'native two-server path definition accepted');
 foreach([['ingress_server_id'=>2],['ingress_server_id'=>1],['link_network'=>null],['mtu'=>1380]] as $bad)rejects(fn()=>$service->validateTunnel(array_replace($td,$bad)),DomainException::class);
 rejects(fn()=>$m->down(),RuntimeException::class);

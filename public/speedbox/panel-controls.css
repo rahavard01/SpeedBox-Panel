@@ -32,19 +32,36 @@
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .toolbar .button.primary:hover:not(:disabled),:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .panel-head .button.primary:hover:not(:disabled){background:#3a3a3a;color:#fff;border-color:rgba(255,255,255,.2)}
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.primary,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.success,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.cancel,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.danger{box-shadow:none}
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .infrastructure-modal input.form-input,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .infrastructure-modal textarea.form-input{background:#4a4e5c;border:1px solid rgba(255,0,0,.08);color:#e9eef5;border-radius:10px;padding:8px 10px;text-align:right;font-size:12px;height:34px;line-height:normal;font-family:inherit}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-edit,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-delete,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-install,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-restart,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-report{appearance:none;border:0;outline:0;cursor:pointer;background:linear-gradient(180deg,#2d2f39,#4b537973)!important;color:#e9eef5;border:1px solid rgba(255,255,255,.37);border-radius:10px;padding:5px 10px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;height:29px;line-height:17px;box-sizing:border-box;margin:0;box-shadow:none;gap:0;white-space:nowrap}
+/* Row actions use the node-management palette at every viewport width. */
+:root {
+  --speedbox-row-action-border: 1px solid rgba(255,255,255,.37);
+  --speedbox-row-action-edit: linear-gradient(180deg,#2d2f39,#4b537973);
+  --speedbox-row-action-delete: linear-gradient(180deg,#b71c1c,#d4454591);
+  --speedbox-row-action-enable: linear-gradient(180deg,#136154,#44944e91);
+  --speedbox-row-action-report: linear-gradient(180deg,rgba(87,166,255,.95),rgba(255,255,255,.12));
+}
+button.panel-row-action {
+  box-sizing: border-box;
+  border: var(--speedbox-row-action-border) !important;
+  color: #e9eef5 !important;
+}
+button.panel-row-action.entity-edit { background: var(--speedbox-row-action-edit) !important; }
+button.panel-row-action.entity-delete { background: var(--speedbox-row-action-delete) !important; }
+button.panel-row-action.entity-install { background: var(--speedbox-row-action-enable) !important; }
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-edit,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-delete,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-install,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-restart,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-report{appearance:none;outline:0;cursor:pointer;background:var(--speedbox-row-action-edit)!important;color:#e9eef5;border:var(--speedbox-row-action-border);border-radius:10px;padding:5px 10px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;height:29px;line-height:17px;box-sizing:border-box;margin:0;box-shadow:none;gap:0;white-space:nowrap}
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-edit:hover:not(:disabled),:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-delete:hover:not(:disabled),:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-install:hover:not(:disabled),:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-restart:hover:not(:disabled),:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-report:hover:not(:disabled){filter:brightness(1.08)}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-delete{background:linear-gradient(180deg,#b71c1c,#d4454591)!important}
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-delete{background:var(--speedbox-row-action-delete)!important}
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .creating-overlay{position:absolute;inset:0;background:#000000bf;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);z-index:10000;display:flex;align-items:center;justify-content:center;border-radius:24px}
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .creating-box{display:inline-flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:#ffffff1f;color:#fff;border:1px solid rgba(255,255,255,.25);font-family:Vazirmatn Variable,Vazirmatn,ui-sans-serif,system-ui,sans-serif;font-size:12px}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-install{background:linear-gradient(180deg,#136154,#44944e91)!important}
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-install{background:var(--speedbox-row-action-enable)!important}
 :is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-restart{background:linear-gradient(180deg,#70501f,#ad803f91)!important}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-report{background:linear-gradient(180deg,#35446b,#6478a591)!important}
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay) .button.entity-report,
+.panel-record-actions > button.entity-report{background:var(--speedbox-row-action-report)!important;color:#fff!important}
 .speedbox-infrastructure,.speedbox-infrastructure-overlay{--speedbox-invoice-scope:data-v-f8294ed3}
-.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range{--speedbox-select-closed:linear-gradient(180deg,#4c4f56 0%,#484b50 25%,#484745 55%,#49413e 100%);--speedbox-select-open:linear-gradient(180deg,#303030,#2c2c2c)}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range) .invoice-custom-select__trigger{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;width:100%;height:38px;box-sizing:border-box;padding:0 12px;color:#d0d0d0;background:var(--speedbox-select-closed);border:1px solid rgba(255,255,255,.2);border-radius:10px;box-shadow:0 3px 10px #3b82f640;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range) .invoice-custom-select__menu{position:absolute;z-index:100;top:calc(100% - 1px);right:0;left:0;max-height:260px;overflow-y:auto;padding:5px;background:var(--speedbox-select-open);border:1px solid rgba(255,255,255,.2);border-top:0;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:0 0 10px 10px;box-shadow:0 3px 10px #3b82f640}
-:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range) .invoice-custom-select__option:hover,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range) .invoice-custom-select__option.is-selected{background:#434343;color:#fff}
+.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range,.campaign-schedule{--speedbox-select-closed:linear-gradient(180deg,#4c4f56 0%,#484b50 25%,#484745 55%,#49413e 100%);--speedbox-select-open:linear-gradient(180deg,#303030,#2c2c2c)}
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range,.campaign-schedule) .invoice-custom-select__trigger{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;width:100%;height:38px;box-sizing:border-box;padding:0 12px;color:#d0d0d0;background:var(--speedbox-select-closed);border:1px solid rgba(255,255,255,.2);border-radius:10px;box-shadow:0 3px 10px #3b82f640;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range,.campaign-schedule) .invoice-custom-select__menu{position:absolute;z-index:100;top:calc(100% - 1px);right:0;left:0;max-height:260px;overflow-y:auto;padding:5px;background:var(--speedbox-select-open);border:1px solid rgba(255,255,255,.2);border-top:0;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:0 0 10px 10px;box-shadow:0 3px 10px #3b82f640}
+:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range,.campaign-schedule) .invoice-custom-select__option:hover,:is(.speedbox-infrastructure,.speedbox-infrastructure-overlay,.invoice-date-range,.campaign-schedule) .invoice-custom-select__option.is-selected{background:#434343;color:#fff}
 .speedbox-infrastructure .entity-toolbar .search{width:100%;text-align:center;font-size:12px;font-weight:700;font-family:Vazirmatn Variable,Vazirmatn,ui-sans-serif,system-ui,sans-serif;color:#d0d0d0;background:radial-gradient(120% 120% at 50% -10%,#00a0ff24,#0000 60%),linear-gradient(180deg,#ffffff12,#ffffff0a);border:1px solid rgba(255,255,255,.2);box-shadow:0 3px 10px #3b82f640;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:10px;padding:8px 54px;margin-bottom:17px;gap:8px;height:38px;margin:0;padding:0 14px;width:auto;min-width:0;flex:1 1 0}
 .speedbox-infrastructure .entity-toolbar .search:focus{outline:none;font-size:12px;color:#d6d6d6;background-color:#8c9ea380!important;box-shadow:0 3px 10px #3b82f640;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 .speedbox-infrastructure .entity-toolbar .search::placeholder{color:#b1afaf;font-size:12px;font-weight:700}
@@ -117,6 +134,15 @@
 .speedbox-partner-history .speedbox-history-back button{display:inline-block;padding:8px 20px;background:#f006;color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:12px;font:inherit;font-size:12px;font-weight:300;cursor:pointer;transition:all .3s ease;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .speedbox-partner-history .speedbox-history-back button:hover{background:#ff0000b3;color:#fff;border-color:#fff}
 .speedbox-partner-history .speedbox-history-retry{padding:7px 12px;border:1px solid #ffffff40;border-radius:8px;background:#ffffff12;color:#fff;font:inherit;font-size:11px;cursor:pointer}
+
+/* Align the renewal selector with the notice below it. */
+:root:root body .reservation-account-modal .account-renew-pane>.account-plan-select{box-sizing:border-box;width:min(100%,var(--reservation-content-width,100%))}
+@media (max-width: 767px){
+  :root:root body .create-modal .account-renew-pane>.account-plan-select{margin:0 auto!important}
+  :root:root body .create-modal .account-renew-pane .account-plan-select__trigger bdi{white-space:normal;overflow-wrap:anywhere}
+  :root:root body .create-modal .account-renew-pane .account-plan-select__native{height:100%}
+}
+
 .users-table.speedbox-partner-accounts-table th.account-plan-col,.users-table.speedbox-partner-accounts-table td.account-plan-cell{width:95px;min-width:90px;max-width:120px;padding-inline:7px}
 .users-table.speedbox-partner-accounts-table td.account-plan-cell .account-plan-badge{max-width:110px;padding-inline:7px}
 .users-table.speedbox-partner-accounts-table th:nth-child(4),.users-table.speedbox-partner-accounts-table td:nth-child(4){min-width:90px;width:95px;padding-inline:7px}
@@ -131,11 +157,11 @@
  select.form-input:not(.speedbox-native-select):not(.infrastructure-native-select),select.edit-input,select.sel{padding-block:0;line-height:normal;font-family:inherit}
  .speedbox-native-surface,.invoice-custom-select:has(>.infrastructure-native-select){position:relative;min-width:0}
  .speedbox-native-surface>.speedbox-native-select,
- .invoice-custom-select>.infrastructure-native-select,
+ .invoice-custom-select>.infrastructure-native-select:not([multiple]),
  .speedbox-panel-switch>.speedbox-panel-native{position:absolute!important;inset:0 auto auto 0!important;z-index:2;display:block!important;box-sizing:border-box;width:100%!important;height:38px!important;min-height:0!important;max-width:100%;margin:0!important;padding:0!important;border:0!important;border-radius:10px;opacity:0!important;pointer-events:auto!important;clip:auto!important;clip-path:none!important;font:inherit;font-size:16px!important;cursor:pointer;direction:rtl}
  .speedbox-native-surface.invoice-custom-select>.invoice-custom-select__trigger,
  .invoice-custom-select:has(>.infrastructure-native-select)>.invoice-custom-select__trigger{display:grid;align-items:center;box-sizing:border-box;line-height:1.6;padding-block:0}
- .invoice-custom-select:has(>.infrastructure-native-select)>.invoice-custom-select__menu{display:none!important}
+ .invoice-custom-select:has(>.infrastructure-native-select:not([multiple]))>.invoice-custom-select__menu{display:none!important}
  .speedbox-native-surface:focus-within>.invoice-custom-select__trigger,
  .invoice-custom-select:has(>.infrastructure-native-select:focus-visible)>.invoice-custom-select__trigger{outline:2px solid #ffffff80;outline-offset:2px}
  .speedbox-native-surface:has(>select:disabled){opacity:.5}
@@ -400,10 +426,12 @@ body:has(#app .topbar-holder) .side-drawer{right:0!important;max-width:100vw;box
    provides a fallback for older browsers without cascade-layer support. */
 @media (max-width:767px), (hover:none) and (pointer:coarse){
  :root body :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=hidden],[type=button],[type=submit],[type=reset],[type=image],[type=file]),textarea,select){font-size:16px!important}
+ .settings-final .tariff-secondary-controls .tariff-limit-input:not(:focus){font-size:.78rem!important;padding-inline:4px}
 }
 @layer speedbox-mobile-inputs{
  @media (max-width:767px), (hover:none) and (pointer:coarse){
   :root body :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=hidden],[type=button],[type=submit],[type=reset],[type=image],[type=file]),textarea,select){font-size:16px!important}
+  .settings-final .tariff-secondary-controls .tariff-limit-input:not(:focus){font-size:.78rem!important}
  }
 }
 
@@ -412,9 +440,14 @@ body:has(#app .topbar-holder) .side-drawer{right:0!important;max-width:100vw;box
 @media(max-width:767px){:root{--speedbox-list-control-height:42px}}
 @media(min-width:1367px){:root{--speedbox-list-control-height:2.781845vw}}
 #app .table-toolbar :is(input.form-control,button.btn-create-user,button.invoice-custom-select__trigger),
-#app .speedbox-infrastructure .entity-toolbar :is(input.search,button.primary){box-sizing:border-box!important;height:var(--speedbox-list-control-height)!important;min-height:var(--speedbox-list-control-height)!important;line-height:20px!important;padding-block:0!important}
+body .dashboard-report-controls .invoice-custom-select__trigger,
+#app .speedbox-infrastructure .entity-toolbar :is(input.search,button.primary,button.smartdns-engine-trigger){box-sizing:border-box!important;height:var(--speedbox-list-control-height)!important;min-height:var(--speedbox-list-control-height)!important;line-height:20px!important;padding-block:0!important}
 #app .table-toolbar input.form-control,#app .speedbox-infrastructure .entity-toolbar input.search{appearance:none;-webkit-appearance:none}
 #app .table-toolbar:not(.invoice-billing-toolbar){align-items:flex-start}
+
+body .dashboard-report-controls .speedbox-native-select{height:var(--speedbox-list-control-height)!important}
+body .dashboard-records-modal .dashboard-report-controls{margin-block-end:calc(17 * var(--speedbox-ui-unit,1px))}
+:root:root body .create-modal.dashboard-records-modal .dashboard-records-shell{margin-block-start:0}
 
 /* The switch is mounted under body, so it must not depend on #app ancestry. */
 @media(min-width:1367px){
@@ -466,6 +499,7 @@ body:has(#app .topbar-holder) .side-drawer{right:0!important;max-width:100vw;box
  #app .center-box .users-table .user-row-actions{gap:calc(5 * var(--speedbox-ui-unit))}
  #app .center-box .panel-managed-table .node-id-badge{height:calc(28 * var(--speedbox-ui-unit));min-width:calc(28 * var(--speedbox-ui-unit));padding-inline:calc(8 * var(--speedbox-ui-unit))}
  body .create-modal.dashboard-records-modal{width:66vw!important;max-width:92vw!important}
+ body .dashboard-report-controls .invoice-custom-select__trigger{line-height:calc(20 * var(--speedbox-ui-unit))!important}
  body .create-modal.speedbox-records-modal{width:74vw!important;max-width:92vw!important}
  body .create-modal:is(.dashboard-records-modal,.speedbox-records-modal){box-sizing:border-box;min-width:0!important;padding:calc(24 * var(--speedbox-ui-unit));border-radius:calc(24 * var(--speedbox-ui-unit));font-size:var(--speedbox-text-body)}
  body .create-modal:is(.dashboard-records-modal,.speedbox-records-modal) .create-header h3{font-size:var(--speedbox-text-heading)!important}
@@ -479,4 +513,226 @@ body:has(#app .topbar-holder) .side-drawer{right:0!important;max-width:100vw;box
  #app .center-box .panel-managed-table :is(.badge,.node-id-badge,.entity small,.server-system,.server-last-seen,.node-traffic-top,.node-traffic-meta){font-size:var(--speedbox-text-small)!important}
  #app .center-box .panel-managed-table .actions .button{font-size:var(--speedbox-text-small)!important;height:calc(29 * var(--speedbox-ui-unit));padding:calc(5 * var(--speedbox-ui-unit)) calc(10 * var(--speedbox-ui-unit));border-radius:calc(10 * var(--speedbox-ui-unit))}
  body .create-modal:is(.dashboard-records-modal,.speedbox-records-modal) .back-button a{font-size:var(--speedbox-text-body)!important;padding:calc(8 * var(--speedbox-ui-unit)) calc(20 * var(--speedbox-ui-unit))}
+}
+
+@media (max-width: 767px) {
+  #app .settings-final > .settings-stack > .settings-card > .settings-card__header:not(.plain) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 32px;
+    align-items: center;
+    gap: 10px;
+    min-height: 64px;
+    box-sizing: border-box;
+    padding: 10px 14px;
+  }
+
+  #app .settings-final .settings-card__header:not(.plain) > .h-left {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: center;
+    gap: 3px 8px;
+    min-width: 0;
+    text-align: start;
+  }
+
+  #app .settings-final .settings-card__header:not(.plain) .h-left > i {
+    grid-area: 1 / 1 / 3 / 2;
+    justify-self: center;
+  }
+
+  #app .settings-final .settings-card__header:not(.plain) .h-left > :is(span, small) {
+    grid-column: 2;
+    justify-self: start;
+    margin: 0;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  #app .settings-final .settings-card__header > .chev-btn {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    min-height: 36px;
+    padding: 0;
+  }
+
+  #app .settings-final .settings-card__body,
+  #app .settings-final .settings-card__body :is(.td, .settings-subcard, .userbot-top-table, .userbot-payment-card) {
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  #app .settings-final .settings-card__body > .tariff-table:has(+ .partner-webhook-actions) {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  #app .settings-final .settings-card__body :is(.current-release-table, .releases-table) .td {
+    overflow-wrap: anywhere;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-switch-row, .userbot-top-table, .userbot-broadcast-card) {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-switch-item, .userbot-payment-switch) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    min-width: 0;
+    text-align: start;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-switch-item, .userbot-payment-switch) > :is(span, small):not(.switch-line) {
+    grid-column: 1;
+    place-self: center start;
+    margin: 0;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-switch-item, .userbot-payment-switch) > small {
+    grid-row: 2;
+    font-size: .88em;
+    color: #c5d0db;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-switch-item, .userbot-payment-switch) > .switch-line {
+    grid-area: 1 / 2 / 3 / 3;
+    justify-self: end;
+    margin: 0;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-webhook-actions, .partner-webhook-actions) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    width: 100%;
+    gap: 8px;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-webhook-actions, .partner-webhook-actions) > :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    box-sizing: border-box;
+    padding-inline: 8px;
+    margin: 0 !important;
+    text-align: center;
+    white-space: normal;
+  }
+
+  #app .settings-final .settings-card__body :is(.userbot-webhook-actions, .partner-webhook-actions) > button > span {
+    width: 100%;
+    text-align: center;
+  }
+
+  #app .settings-final .settings-card__body .partner-webhook-actions > .partner-bot-webhook-link {
+    grid-column: 1 / -1;
+  }
+
+  #app :is(button.sms-guide-toggle, button.sms-privacy-toggle) {
+    min-width: 0;
+    text-align: start;
+  }
+
+  #app :is(button.sms-guide-toggle, button.sms-privacy-toggle) > span {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Apply the same title/chevron layout to native disclosure cards in server management. */
+  body :is(.speedbox-infrastructure, .speedbox-infrastructure-overlay)
+    :is(details.wg-advanced, details.network-section, details.network-protocol-details, details.node-warp-account,
+        details.tunnel-advanced, details.tunnel-history, .tunnel-maintenance-reports details) > summary {
+    position: relative;
+    display: block;
+    box-sizing: border-box;
+    min-height: 44px;
+    margin: 0;
+    padding: 10px 14px 10px 38px;
+    border: 1px solid rgba(0, 180, 255, .28);
+    border-radius: 10px;
+    background: linear-gradient(160deg, rgba(60, 157, 216, .13), rgba(14, 19, 27, .24));
+    direction: rtl;
+    text-align: start;
+    line-height: 1.65;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  body :is(.speedbox-infrastructure, .speedbox-infrastructure-overlay)
+    :is(details.wg-advanced, details.network-section, details.network-protocol-details, details.node-warp-account,
+        details.tunnel-advanced, details.tunnel-history, .tunnel-maintenance-reports details) > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  body :is(.speedbox-infrastructure, .speedbox-infrastructure-overlay)
+    :is(details.wg-advanced, details.network-section, details.network-protocol-details, details.node-warp-account,
+        details.tunnel-advanced, details.tunnel-history, .tunnel-maintenance-reports details) > summary::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 15px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-70%) rotate(45deg);
+  }
+
+  body :is(.speedbox-infrastructure, .speedbox-infrastructure-overlay)
+    :is(details.wg-advanced, details.network-section, details.network-protocol-details, details.node-warp-account,
+        details.tunnel-advanced, details.tunnel-history, .tunnel-maintenance-reports details)[open] > summary {
+    margin-block-end: 10px;
+  }
+
+  body :is(.speedbox-infrastructure, .speedbox-infrastructure-overlay)
+    :is(details.wg-advanced, details.network-section, details.network-protocol-details, details.node-warp-account,
+        details.tunnel-advanced, details.tunnel-history, .tunnel-maintenance-reports details)[open] > summary::after {
+    transform: translateY(-30%) rotate(225deg);
+  }
+
+  body .speedbox-infrastructure-overlay .infrastructure-modal
+    :is(details.wg-advanced, details.network-section, details.tunnel-advanced, details.node-warp-account)
+    :is(.form-grid, .wg-field-row, .field) {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  body .speedbox-infrastructure-overlay .infrastructure-modal
+    :is(details.wg-advanced, details.network-section, details.tunnel-advanced, details.node-warp-account)
+    .field > :is(label, small) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  body .speedbox-infrastructure-overlay .tunnel-modal .network-advanced-group .field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body .speedbox-infrastructure-overlay .network-protocol-breakdown dl > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  body .speedbox-infrastructure-overlay .tunnel-maintenance-reports .log-box {
+    max-width: 100%;
+    overflow-x: auto;
+  }
 }

@@ -15,7 +15,7 @@ class UserBotTelegramDeliveryRetryRunner
     public function tick(): void
     {
         UserBotOrder::query()
-            ->where('payment_method', 'card')
+            ->where(fn($q) => $q->where('payment_method','card')->orWhere('order_type','store'))
             ->where('status', 'done')
             ->whereIn(
                 'payload->telegram_delivery->status',

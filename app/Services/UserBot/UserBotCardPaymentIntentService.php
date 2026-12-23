@@ -11,7 +11,7 @@ use RuntimeException;
 
 class UserBotCardPaymentIntentService
 {
-    private const SMS_MATCH_KEY_RELEASE_GRACE_MINUTES = 12;
+    public const SMS_MATCH_KEY_RELEASE_GRACE_MINUTES = 12;
     private const SMS_AMOUNT_QUARANTINE_HOURS = 48;
 
     public function create(
@@ -36,7 +36,8 @@ class UserBotCardPaymentIntentService
             $selected,
             $amount,
             $trafficGb,
-            $orderType
+            $orderType,
+            $stateData
         ) {
             /*
              * ساخت مبلغ‌ها برای هر ربات به‌صورت ترتیبی انجام می‌شود
@@ -137,12 +138,24 @@ class UserBotCardPaymentIntentService
                     'card_sms_match_key' => null,
                 ]);
 
+            $existing = UserBotOrder::query()->where('setting_id', $setting->id)->where('session_id', $session->id)
+                ->where('status', 'card_waiting_payment')->whereNotNull('offer_id')
+                ->where('card_sms_expires_at', '>', now())->latest('id')->first();
+            if ($existing && $existing->offer_id === ($stateData['offer_quote']['id'] ?? null)
+                && $existing->plan_key === ($selected['plan_key'] ?? null) && $existing->order_type === $orderType
+                && $existing->account_email === (in_array($orderType,['buy_account','store'],true) ? null : $session->account_email)
+                && (string) $existing->requested_email === strtolower($stateData['requested_email'] ?? '')
+                && $existing->amount === $amount && $existing->traffic_gb === $trafficGb) {
+                return $existing;
+            }
+
             /*
              * سفارش موقت قبلی همین کاربر، در صورت وجود، منقضی شود.
              */
             UserBotOrder::query()
                 ->where('setting_id', $setting->id)
                 ->where('session_id', $session->id)
+                ->where('account_email', in_array($orderType,['buy_account','store'],true) ? null : $session->account_email)
                 ->where('status', 'card_waiting_payment')
                 ->update([
                     'status' => 'expired',
@@ -157,6 +170,11 @@ class UserBotCardPaymentIntentService
             * این کار از Match شدن SMS دیررس یک سفارش
             * قدیمی با سفارش جدید جلوگیری می‌کند.
             */
+            $offer = app(UserBotOffers::class)->confirm($setting, $session, $stateData, [
+                'selected_plan' => $selected,
+                'telegram_chat_id' => $session->telegram_chat_id,
+                'telegram_username' => $session->telegram_username,
+            ]);
             $quarantineSince = now()->subHours(
                 self::SMS_AMOUNT_QUARANTINE_HOURS
             );
@@ -288,14 +306,15 @@ class UserBotCardPaymentIntentService
                     continue;
                 }
 
-                return UserBotOrder::create([
+                return UserBotOrder::create($offer + [
                     'setting_id' => $setting->id,
                     'session_id' => $session->id,
                     'order_type' => $orderType,
                     'order_code' => $this->generateOrderCode(),
 
                     'plan_key' => $selected['plan_key'] ?? null,
-                    'account_email' => $session->account_email,
+                    ...isset($stateData['requested_email']) ? ['requested_email' => $stateData['requested_email']] : [],
+                    'account_email' => $orderType === 'store' ? null : $session->account_email,
 
                     'traffic_gb' => $trafficGb
                         ? (int) $trafficGb
@@ -317,11 +336,6 @@ class UserBotCardPaymentIntentService
                     'payment_method' => 'card',
                     'status' => 'card_waiting_payment',
 
-                    'payload' => [
-                        'selected_plan' => $selected,
-                        'telegram_chat_id' => $session->telegram_chat_id,
-                        'telegram_username' => $session->telegram_username,
-                    ],
                 ]);
             }
 

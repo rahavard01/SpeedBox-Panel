@@ -5,7 +5,7 @@ const {JSDOM,VirtualConsole}=await import(process.env.PARTNER_TEST_JSDOM||'jsdom
 const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
 const template=read('resources/views/infrastructure.blade.php').match(/<template[^>]*>([\s\S]*)<\/template>/)[1];
 const tick=()=>new Promise(r=>setTimeout(r,15));
-async function fixture(mobile,view,{lifecycle=false}={}){
+async function fixture(mobile,view,{lifecycle=false,legacy=false}={}){
  const errors=[],virtualConsole=new VirtualConsole();
  virtualConsole.on('jsdomError',error=>errors.push(error));
  const dom=new JSDOM('<div id="root">'+template+'</div>',{url:'https://fixture.test',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole});
@@ -22,25 +22,26 @@ async function fixture(mobile,view,{lifecycle=false}={}){
   const path=String(url).split('/infrastructure')[1].split('?')[0];let data=[];
   const method=options?.method||'GET';
   if(method!=='GET')calls.push({path,method,body:options.body&&JSON.parse(options.body)});
-  if(lifecycle&&method==='POST'&&/^\/(wireguard|anyconnect)\/\d+\/actions$/.test(path)){
+  if(lifecycle&&method==='POST'&&/^\/(wireguard|anyconnect|openvpn)\/\d+\/actions$/.test(path)){
    vpnStatus='queued';
    operation={action:'enable',status:'queued',progress:0};
   }
   const host={id:1,name:'france',host:'127.0.0.1'};
   const last_error='خواندن کلید میزبان SSH ناموفق بود.';
   if(path==='/wireguard') return {ok:true,json:async()=>({
-   data:[{id:1,name:'WireGuard 1',server:host,mode:'direct',endpoint_host:host.host,endpoint_port:51820,enabled:!lifecycle||['queued','ready'].includes(vpnStatus),public_key:'fixture',status:vpnStatus,last_error,operation}],
+   data:[{id:1,name:'WireGuard 1',server:host,managed_server_id:1,mode:legacy?'tunnel':'direct',ingress_server_id:legacy?2:null,endpoint_host:host.host,endpoint_port:51820,listen_port:legacy?51830:51820,link_network:legacy?'10.250.1.0/30':null,tunnel_port:legacy?51900:null,enabled:!lifecycle||['queued','ready'].includes(vpnStatus),public_key:'fixture',status:vpnStatus,last_error,operation}],
    servers:[host]
   })};
-  if(path==='/anyconnect'&&method==='GET') data=[{id:2,name:'AnyConnect 1',managed_server_id:1,endpoint_host:'vpn.fixture.test',endpoint_port:443,enabled:!lifecycle||['queued','ready'].includes(vpnStatus),status:vpnStatus,last_error,operation}];
+  if(path==='/anyconnect'&&method==='GET') data=[{id:2,name:'AnyConnect 1',managed_server_id:1,ingress_server_id:legacy?2:null,endpoint_host:'vpn.fixture.test',endpoint_port:443,enabled:!lifecycle||['queued','ready'].includes(vpnStatus),status:vpnStatus,last_error,operation}];
+  if(path==='/openvpn'&&method==='GET') data=[{id:3,name:'OpenVPN 1',accounts_count:21,users_online:vpnStatus==='ready'?4:0,endpoint_host:'vpn.fixture.test',backup_host:'backup.fixture.test',port:1194,protocol:'udp',dns:['1.1.1.1'],enabled:!lifecycle||['queued','ready'].includes(vpnStatus),status:vpnStatus,operation,nodes:[{desired:true,managed_server_id:1,server:host,ingress_server_id:legacy?2:null}]}];
   if(path==='/servers')data=[{id:1,name:'france',host:'127.0.0.1',ssh_port:22,status:'online',deployments:[],machine:{is_active:true,load_status:{cpu:12,mem:{total:100,used:20},disk:{total:200,used:50}}}}];
-  if(['/servers/1/deployments','/anyconnect/2/operations','/wireguard/1/operations'].includes(path)){
+  if(['/servers/1/deployments','/anyconnect/2/operations','/wireguard/1/operations','/openvpn/3/operations'].includes(path)){
    count++;if(blocked)await new Promise(resolve=>{release=resolve;});
    data=[{id:9,action:'install',status:phase,progress:phase==='running'?55:100,log,created_at:'2026-10-27T12:00:00Z'}];
   }
   return {ok:true,json:async()=>({data,meta:{kernel_capabilities:{protocols:{shadowsocks:['singbox','xray']},features:{ss2022_chacha:{kernels:['singbox','xray']}}}}})};
  };
- for(const script of ['jalali-calendar','certificate-dns','node-editor','wireguard','anyconnect','infrastructure','register-infrastructure'])w.eval(read('public/speedbox/'+script+'.js'));
+ for(const script of ['jalali-calendar','certificate-dns','node-editor','wireguard','anyconnect','openvpn','infrastructure','register-infrastructure'])w.eval(read('public/speedbox/'+script+'.js'));
  const ui=w.SpeedboxInfrastructure.mount(w.document.querySelector('#root'),{view,router:{replace(){},push(){}},notify:{error:m=>errors.push(m),notif(){},success(){}}});
  await tick();await tick();
  return {dom,w,ui,errors,viewport,calls,get count(){return count;},set phase(v){phase=v;},set log(v){log=v;},setVpn(state,value){vpnStatus=state;operation=value&&{updated_at:new Date().toISOString(),...value};},block(){blocked=true;},release(){blocked=false;release?.();}};
@@ -81,7 +82,7 @@ for(const mobile of [false,true]){
   component:(_tag,attrs,slots)=>({attrs,children:slots.default()}),
   link:'RouterLink',slot:fn=>fn,
  });
- for(const [serviceName,view] of [['AnyConnect','anyconnect'],['WireGuard','wireguard']]){
+ for(const [serviceName,view] of [['AnyConnect','anyconnect'],['WireGuard','wireguard'],['OpenVPN','openvpn']]){
   const item=menu.find(item=>item.attrs['data-speedbox-view']===view).children[0];
   assert.equal(item.attrs.dir,'rtl');
   assert.equal(item.children[1].attrs.dir,'ltr');
@@ -123,20 +124,8 @@ for(const mobile of [false,true]){
  assert.equal(form.elements.network.placeholder,'خودکار');
  assert.ok(form.elements.network.closest('[data-ac-advanced]'));
  assert.equal(form.elements.name.value,'AnyConnect 2');
- assert.equal(form.querySelector('[data-ac-tunnel]').hidden,true);
- const modePicker=form.elements.mode.parentElement;
- modePicker.querySelector('.invoice-custom-select__trigger').click();
- [...modePicker.querySelectorAll('[role=option]')].find(button=>button.textContent==='تونل').click();
- assert.equal(form.querySelector('[data-ac-tunnel]').hidden,false);
- assert.equal(form.elements.ingress_server_id.required,true);
- assert.equal(form.elements.link_network.disabled,true);
- assert.equal(form.elements.link_network.placeholder,'خودکار');
- assert.equal(form.elements.link_port.required,false);
- assert.equal(form.elements.link_port.placeholder,'خودکار');
- form.elements.mode.value='direct';form.elements.mode.dispatchEvent(new f.w.Event('change'));
- form.elements.endpoint_port.value='8443';form.elements.endpoint_port.dispatchEvent(new f.w.Event('input'));
- assert.equal(form.elements.listen_port.value,'8443');
- assert.equal(form.elements.link_port.disabled,true);
+ for(const name of ['mode','ingress_server_id','listen_port','link_network','link_port'])assert.equal(form.elements[name],undefined);
+ form.elements.endpoint_port.value='8443';
  form.elements.managed_server_id.value='1';
  form.elements.endpoint_host.value='fixture.example.test';
  const provider = form.querySelector('[data-dns-provider]');
@@ -158,7 +147,8 @@ for(const mobile of [false,true]){
  assert.equal(create.body.certificate.dns_env.CLOUDFLARE_DNS_API_TOKEN,'fixture-cert-token');
  find('[data-ac-action="edit"]').click();
  const edit=find('.anyconnect-modal [data-ac-form]');
- assert.equal(edit.elements.managed_server_id.disabled,true);
+ assert.equal(edit.elements.managed_server_id.disabled,false);
+ assert.equal(edit.elements.mode,undefined);
  assert.equal(edit.elements.name.disabled,false);
  assert.equal(edit.elements.dns.disabled,false);
  assert.equal(edit.elements.cert_mode.value,'existing');
@@ -173,6 +163,8 @@ for(const mobile of [false,true]){
  const update=f.calls.at(-1);
  assert.equal(update.path,'/anyconnect/2');
  assert.equal(update.method,'PUT');
+ assert.equal(update.body.managed_server_id,'1');
+ assert.equal(update.body.ingress_server_id,null);
  assert.equal(update.body.certificate.mode,'http');
  assert.equal(update.body.certificate.email,'owner@example.test');
  assert.equal(update.body.certificate.http_port,8080);
@@ -208,6 +200,7 @@ for(const mobile of [false,true]){
  for(const [view,rowSelector,startSelector] of [
   ['wireguard','[data-wg-row]','[data-wg-action="enable"]'],
   ['anyconnect','[data-ac-row]','[data-ac-action="start"]'],
+  ['openvpn','[data-ovpn-row]','[data-ovpn-action="enable"]'],
  ]){
   const f=await fixture(mobile,view,{lifecycle:true}),d=f.w.document;
   const assertStatus=(label,progress)=>{
@@ -217,9 +210,28 @@ for(const mobile of [false,true]){
    assert.equal(bar?.getAttribute('aria-valuenow')??null,progress==null?null:String(progress));
   };
   assertStatus('غیرفعال',null);
+  if(view==='openvpn'){
+   d.querySelector('[data-ovpn-action="edit"]').click();
+   const form=d.querySelector('[data-ovpn-form]');
+   assert.equal(form.elements.endpoint_host.readOnly,true);
+   assert.equal(form.elements.backup_host.value,'backup.fixture.test');
+   d.querySelector('[data-ovpn-add]').click();
+   assert.equal(d.querySelectorAll('[data-ovpn-destination]').length,2);
+   d.querySelector('[data-close]').click();
+  }
   f.setVpn('ready',null);
   f.ui.showView(view);await tick();await tick();
   assertStatus('فعال',null);
+  if(view==='openvpn'){
+   const row=d.querySelector(rowSelector);
+   const field=(label,index)=>{
+    if(!mobile)return row.querySelector(`[data-panel-col="${index}"]`).textContent;
+    const caption=[...row.querySelectorAll('.entity-card-label')].find(el=>el.textContent===label);
+    return caption.parentElement.textContent.slice(label.length);
+   };
+   assert.equal(field('اکانت‌ها',3),'۲۱');
+   assert.equal(field('کاربران آنلاین',4),'۴');
+  }
   f.setVpn('stopped',null);
   f.ui.showView(view);await tick();await tick();
   d.querySelector(startSelector).click();await tick();await tick();
@@ -264,5 +276,43 @@ for(const mobile of [false,true]){
   assert.deepEqual(f.errors,[]);
   f.ui.dispose();f.dom.window.close();
  }
+}
+for(const [view,createSelector,editSelector,formSelector] of [
+ ['wireguard','[data-wg-new]','[data-wg-edit]','[data-wg-form]'],
+ ['anyconnect','[data-ac-new]','[data-ac-action="edit"]','[data-ac-form]'],
+ ['openvpn','[data-ovpn-new]','[data-ovpn-action="edit"]','[data-ovpn-form]'],
+]){
+ const f=await fixture(false,view,{legacy:true,lifecycle:true}),d=f.w.document;
+ const set=(element,value)=>{element.value=value;element.dispatchEvent(new f.w.Event('change',{bubbles:true}));};
+ const submit=async form=>{
+  assert.ok(form.checkValidity(),view+' form has invalid fields: '+[...form.querySelectorAll(':invalid')].map(field=>field.name||field.outerHTML));
+  form.querySelector('[type=submit]').click();await tick();await tick();
+  return f.calls.at(-1);
+ };
+ d.querySelector(createSelector).click();
+ const form=d.querySelector(formSelector);
+ assert.doesNotMatch(form.textContent,/مسیر اتصال|ورودی ایران|مستقیم|تونلی/);
+ set(form.elements.managed_server_id??form.querySelector('[data-ovpn-exit]'),'1');
+ form.elements.name.value='VPN test';
+ form.elements.endpoint_host.value='forward.example.test';
+ if(view==='anyconnect'){
+  set(form.elements.cert_mode,'http');
+  form.elements.cert_http_port.value='8080';
+ }
+ const created=await submit(form);
+ assert.equal(created.method,'POST');
+ assert.equal(created.body.endpoint_host,'forward.example.test');
+ assert.equal(created.body.nodes?.[0].ingress_server_id??created.body.ingress_server_id??null,null);
+ if(view==='wireguard'||view==='anyconnect')assert.equal(created.body.listen_port,created.body.endpoint_port);
+ d.querySelector(editSelector).click();
+ const updated=await submit(d.querySelector(formSelector));
+ assert.equal(updated.method,'PUT');
+ assert.equal(updated.body.nodes?.[0].ingress_server_id??updated.body.ingress_server_id,2);
+ if(view==='wireguard'){
+  assert.equal(updated.body.listen_port,51830);
+  assert.equal(updated.body.tunnel_port,51900);
+ }
+ assert.deepEqual(f.errors,[]);
+ f.ui.dispose();f.dom.window.close();
 }
 console.log('PASS: live logs, focus and keyboard viewport, VPN management layouts, modal controls and bidirectional status text');

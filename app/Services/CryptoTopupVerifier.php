@@ -585,7 +585,7 @@ class CryptoTopupVerifier
                     'updated_at' => now(),
                 ]);
 
-            DB::table('panel_transactions')->insert([
+            $rewardSource = DB::table('panel_transactions')->insertGetId([
                 'panel_user_id' => $locked->user_id,
                 'type' => 'wallet_topup_crypto',
                 'direction' => 'credit',
@@ -619,6 +619,7 @@ class CryptoTopupVerifier
                     'chain_network' => $tx['network'],
                 ]),
             ]);
+            \App\Services\Growth\PartnerCampaigns::afterPayment($rewardSource);
             $this->notifyUserTelegram($locked->fresh(), 'paid', $after);
         });
     }

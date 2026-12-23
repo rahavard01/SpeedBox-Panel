@@ -68,7 +68,7 @@ foreach(TunnelManager::REVERSE as $transport){
     $assert($rows[0]['selectable']===!\App\Services\BackpackManaged::supported($transport),'swapped support follows the carrier capabilities for '.$transport);
 }
 $rows=$manager->rows([['k'=>'direct','t'=>'pck','s'=>'ok','m'=>80.5,'upload_mbps'=>65.2,'peak_mbps'=>101.1,'upload_peak_mbps'=>72.4,'speed_streams'=>16,'speed_stable'=>true]],'normal','sustained_directional');
-$assert($rows[0]['transport']==='paqet'&&$rows[0]['label']==='Direct PCK v2','native PCK has an identity separate from legacy PCK');
+$assert($rows[0]['transport']==='paqet'&&$rows[0]['label']==='Direct PCK','native PCK has an identity separate from legacy PCK');
 $assert($rows[0]['download']===80.5&&$rows[0]['upload']===65.2&&$rows[0]['download_peak']===101.1,'directional speed and peaks survive without rescaling');
 $assert($rows[0]['measurement']==='sustained_directional'&&$rows[0]['speed_streams']===16,'measurement metadata is preserved');
 $assert(!$manager->rows([['k'=>'direct','t'=>'pck','s'=>'ok']],'swapped','sustained_directional')[0]['selectable'],'native PCK cannot move physical ingress abroad');

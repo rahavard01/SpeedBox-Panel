@@ -26,7 +26,7 @@ def validate(c):
  family=6 if c['ip_family']=='ipv6' else 4 if c['ip_family']=='ipv4' else 0
  if not family or ipaddress.ip_address(c['peer_host']).version!=family:raise ValueError('invalid peer address family')
  if c['engine']=='gost':
-  if c['version'] not in ('2.11.5','3.0.0') or c['transport'] not in ('tcp','grpc') or (c['transport']=='grpc' and c['version']!='3.0.0'):raise ValueError('invalid GOST method')
+  if c['version'] not in ('2.11.5','3.0.0','3.3.3') or c['transport'] not in ('tcp','grpc') or (c['transport']=='grpc' and c['version'] not in ('3.0.0','3.3.3')):raise ValueError('invalid GOST method')
   if c['transport']=='grpc' and (type(c.get('backend_port')) is not int or not 33000<=c['backend_port']<=60000 or c['backend_port'] in c.get('reserved_ports',[])):raise ValueError('invalid private grpc echo port')
  elif c['engine']=='wattunnel':
   if c['version']!=wat.VERSION or c['transport'] not in wat.CARRIERS or type(c.get('reverse')) is not bool:raise ValueError('invalid WatTunnel method')

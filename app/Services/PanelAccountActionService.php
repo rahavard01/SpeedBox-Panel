@@ -20,7 +20,9 @@ class PanelAccountActionService
         ?int $tariffGroupId = null,
         ?int $volumeGb = null,
         bool $downloadExcel = false,
-        ?string $operatorSource = null
+        ?string $operatorSource = null,
+        ?string $customUsername = null,
+        ?int $botOrderId = null
     ): array {
         $creator = app(V2UserCreator::class);
         $pricing = app(PanelPricingService::class);
@@ -91,6 +93,17 @@ class PanelAccountActionService
         DB::beginTransaction();
 
         try {
+            $plan = DB::table('v2_plan')->find($pp->v2_plan_id);
+            if (SubscriptionServiceType::of($plan) === 'wireguard') {
+                DB::table('panel_users')->where('id',$panelUser->id)->lockForUpdate()->first();
+                $plan = DB::table('v2_plan')->where('id',$plan->id)->lockForUpdate()->first();
+                $slots = app(TariffConnectionPolicy::class)->resolve($plan->id, $tariffGroupId, $lookupPlanKey);
+                $instance = \App\Models\WireGuardInstance::whereKey($plan->wireguard_instance_id)->lockForUpdate()->firstOrFail();
+                WireGuardCapacity::consume($botOrderId, $instance->id);
+                if (!WireGuardCapacity::check($instance, $slots * $count)) {
+                    throw new \DomainException('ظرفیت کافی برای این طرح وایرگارد وجود ندارد.');
+                }
+            }
             $trxId = null;
 
             if ((int)($panelUser->role ?? 2) !== 1) {
@@ -107,6 +120,7 @@ class PanelAccountActionService
                     return [
                         'ok' => false,
                         'insufficient_credit' => (($charge['reason'] ?? null) === 'INSUFFICIENT_CREDIT'),
+                        'total_price' => $charge['total_price'] ?? null, 'balance_before' => $charge['balance_before'] ?? null,
                         'message' => (($charge['reason'] ?? null) === 'INSUFFICIENT_CREDIT')
                             ? 'اعتبار شما کافی نیست'
                             : ($charge['reason'] ?? 'خطا در محاسبه قیمت'),
@@ -138,16 +152,11 @@ class PanelAccountActionService
                 );
             }
 
-            $result = $creator->createUsers(
-                panelCode: (string)($panelUser->code ?? ''),
-                v2PlanId: (int)$pp->v2_plan_id,
-                count: $count,
-                planKey: $lookupPlanKey,
-                noExpire: $noExpire,
-                customTrafficGb: ($planKey === 'volume_gig') ? $volumeGb : null,
-                accountSnapshot: $accountSnapshot,
-                panelOwnerId: (int) $panelUser->id
-            );
+            $args = [(string) ($panelUser->code ?? ''), (int) $pp->v2_plan_id, $count, $lookupPlanKey,
+                $noExpire, $planKey === 'volume_gig' ? $volumeGb : null, $accountSnapshot, (int) $panelUser->id];
+            $result = $customUsername === null
+                ? $creator->createUsers(...$args)
+                : $creator->createUsersWithUsername(...[...$args, $customUsername, $botOrderId]);
 
             $created = $result['created'] ?? [];
             $errors = $result['errors'] ?? [];
@@ -191,7 +200,7 @@ class PanelAccountActionService
 
             return [
                 'ok' => false,
-                'message' => $e instanceof \Illuminate\Validation\ValidationException ? $e->getMessage() : 'ساخت کاربر ناموفق بود',
+                'message' => ($e instanceof \DomainException || $e instanceof \Illuminate\Validation\ValidationException) ? $e->getMessage() : 'ساخت کاربر ناموفق بود',
                 'error' => $e->getMessage(),
             ];
         }
@@ -226,8 +235,10 @@ class PanelAccountActionService
         if ((int) ($owner->role ?? 2) !== 1 && !$this->emailBelongsToPanelCode($email, (string) ($owner->code ?? ''))) {
             return ['ok' => false, 'message' => 'Forbidden'];
         }
+        $failure = [];
         try {
-            return DB::transaction(function () use ($owner, $email, $key, $quantity, $groupId, $source, $orderId, $snapshot, $requestId) {
+            return DB::transaction(function () use ($owner, $email, $key, $quantity, $groupId, $source, $orderId, $snapshot, $requestId, &$failure) {
+                $failure = [];
                 DB::table('panel_users')->where('id', $owner->id)->lockForUpdate()->first();
                 $requestKey = $requestId ? hash('sha256', $owner->id.':'.$requestId) : null;
                 $fingerprint = hash('sha256', json_encode([$email, $key, $quantity, $groupId]));
@@ -256,6 +267,16 @@ class PanelAccountActionService
                     $snapshot ??= $reservation->snapshot($owner, $selectedGroup, $key, $key === 'volume_gig' ? $quantity : null);
                     if ((int) $snapshot['update']['account_tariff_group_id'] !== $selectedGroup || $snapshot['update']['account_plan_key'] !== $key) throw new \DomainException('اطلاعات طرح سفارش مطابقت ندارد.');
                     $reservation->assertCompatible($user, $snapshot);
+                    if (SubscriptionServiceType::of($user) === 'wireguard') {
+                        $instanceId = (int) ($snapshot['update']['wireguard_instance_id'] ?? $user->wireguard_instance_id);
+                        $instance = \App\Models\WireGuardInstance::whereKey($instanceId)->lockForUpdate()->firstOrFail();
+                        WireGuardCapacity::consume($orderId, $instanceId);
+                        $current = $instance->peers()->where('user_id',$user->id)->lockForUpdate()->count();
+                        $current += WireGuardCapacity::reserved($user->id, $instanceId);
+                        if (!WireGuardCapacity::check($instance, (int)$snapshot['update']['device_limit'] - $current)) {
+                            throw new \DomainException('ظرفیت کافی برای افزایش تعداد دستگاه‌های این اکانت وجود ندارد.');
+                        }
+                    }
                     $reservation->ensureGenerationSupport((object) array_merge((array) $user, $snapshot['update']));
                 }
                 if ((int) ($owner->role ?? 2) === 1) {
@@ -264,12 +285,18 @@ class PanelAccountActionService
                     $charge = $extra
                         ? app(PanelPricingService::class)->ensureBalanceAndCharge((int) $owner->id, $key, $quantity, $selectedGroup)
                         : app(PanelPricingService::class)->chargeSnapshot((int) $owner->id, $snapshot);
-                    if (empty($charge['ok'])) throw new \DomainException(($charge['reason'] ?? '') === 'INSUFFICIENT_CREDIT' ? 'اعتبار شما کافی نیست' : ($charge['message'] ?? 'قیمت طرح مشخص نشده است'));
+                    if (empty($charge['ok'])) {
+                        $failure = array_intersect_key($charge, array_flip(['total_price', 'balance_before']));
+                        throw new \DomainException(($charge['reason'] ?? '') === 'INSUFFICIENT_CREDIT' ? 'اعتبار شما کافی نیست' : ($charge['message'] ?? 'قیمت طرح مشخص نشده است'));
+                    }
                     $tx = (int) $charge['transaction_id'];
                 }
                 DB::table('panel_transactions')->where('id', $tx)->update(['type' => $extra ? 'traffic_purchase' : 'account_extend']);
                 $result = ['reserved' => false, 'expired_at' => $user->expired_at];
                 if ($extra) {
+                    if (SubscriptionServiceType::of($user) === 'wireguard' && $user->wireguard_instance_id) {
+                        VpnCountries::sync('wireguard', VpnCountries::ids($user));
+                    }
                     $down = (int) $user->d - $quantity * 1073741824;
                     DB::table('v2_user')->where('id', $user->id)->update(['d' => $down,
                         'traffic_warning_version' => (int) ($user->traffic_warning_version ?? 0) + 1, 'updated_at' => time()]);
@@ -294,7 +321,7 @@ class PanelAccountActionService
                 return $result;
             }, 3);
         } catch (\DomainException $e) {
-            return ['ok' => false, 'message' => $e->getMessage(), 'insufficient_credit' => $e->getMessage() === 'اعتبار شما کافی نیست'];
+            return ['ok' => false, 'message' => $e->getMessage(), 'insufficient_credit' => $e->getMessage() === 'اعتبار شما کافی نیست'] + $failure;
         } catch (\Throwable $e) {
             report($e);
             return ['ok' => false, 'message' => 'انجام سفارش ناموفق بود؛ دوباره تلاش کنید.'];

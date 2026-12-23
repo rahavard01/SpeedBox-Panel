@@ -4,6 +4,11 @@ use App\Models\{ManagedServer,WireGuardInstance};
 use Illuminate\Support\Facades\Cache;
 final class WireGuardRemote {
     public function __construct(private readonly SshExecutor $ssh) {}
+    public function withinBudget(int $seconds, callable $callback): mixed
+    {
+        return $this->ssh->withinBudget($seconds, $callback);
+    }
+
     private function deploy(ManagedServer $server,string $helper):void {
         if(!in_array($helper,['host.py','site.py'],true))throw new \RuntimeException('Invalid helper');
         $local=base_path('scripts/wireguard/'.$helper);$hash=hash_file('sha256',$local);
@@ -25,9 +30,29 @@ final class WireGuardRemote {
         if(($answer['ok']??false)!==true||!is_array($answer['data']??null))throw new \RuntimeException('پاسخ کنترل WireGuard معتبر نیست.');
         return $answer['data'];
     }
-    public function call(WireGuardInstance $i,string $action,array $policy,array $candidates=[]):array {
+    public function call(WireGuardInstance $i,string $action,array $policy,array $candidates=[], ?array $transfer=null, bool $backupIdentity=false, bool $upgrade=false, array $verify=[], ?string $fingerprint=null):array {
         if(!$i->server)throw new \RuntimeException('سرور خروجی حذف شده است.');
-        return $this->request($i->server,'host.py',['action'=>$action,'policy'=>$policy,'candidates'=>$candidates],in_array($action,['install','remove'],true)?300:30);
+        $request=['action'=>$action,'policy'=>$policy,'candidates'=>$candidates];
+        if ($action === 'sync') {
+            $request['compact'] = true;
+            if ($verify) $request['verify_absent'] = $verify;
+            unset($policy['issued_at']);
+            if ($fingerprint && hash_equals($fingerprint, hash('sha256',json_encode($policy,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)))) {
+                $request['reuse'] = $fingerprint;
+                unset($request['policy']['peers'],$request['policy']['accounts'],$request['policy']['retired']);
+            }
+        }
+        if($transfer!==null)$request['transfer']=$transfer;
+        if($upgrade && $action==='sync')$request['upgrade']=true;
+        if($backupIdentity)$request['backup_identity']=true;
+        try {
+            return $this->request($i->server,'host.py',$request,in_array($action,['install','remove','move_prepare'],true)?300:($action==='sync' ? 150 : 40));
+        } catch (\Throwable $error) {
+            if(in_array($action,['move_snapshot','move_export','move_prepare'],true)) {
+                throw new \RuntimeException('آماده‌سازی، توقف یا خواندن وضعیت انتقال WireGuard ناموفق بود.');
+            }
+            throw $error;
+        }
     }
     public function site(WireGuardInstance $i,string $side,string $action,array $policy,array $candidates=[]):array {
         $server=$side==='iran'?$i->ingress:$i->server;

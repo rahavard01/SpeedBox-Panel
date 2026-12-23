@@ -56,7 +56,7 @@ function mount(ctx){
  const body=()=>modalBody();
  const show=(title,html)=>{openModal(title,html,{kind:'tunnel',onClose:()=>{clearTimeout(watchTimer);watch=null;activeTestEngine=null;clearTimeout(testTimer);}});enhanceControls(body());};
  const btn=(text,attr='',kind='secondary')=>`<button type="button" class="button ${kind}" ${attr}>${text}</button>`;
- const field=(key,title,value,{type='text',hint='',required=false,min,max}={})=>`<div class="field"><label for="net-${key}">${title}</label><input class="form-input" id="net-${key}" name="${key}" type="${type}" value="${esc(value)}" ${required?'required':''} ${min!==undefined?`min="${min}"`:''} ${max!==undefined?`max="${max}"`:''} ${type==='number'?'step="1"':''} dir="${key==='name'?'auto':'ltr'}">${hint?`<small>${hint}</small>`:''}</div>`;
+ const field=(key,title,value,{type='text',hint='',required=false,readonly=false,min,max}={})=>`<div class="field"><label for="net-${key}">${title}</label><input class="form-input" id="net-${key}" name="${key}" type="${type}" value="${esc(value)}" ${required?'required':''} ${readonly?'readonly':''} ${min!==undefined?`min="${min}"`:''} ${max!==undefined?`max="${max}"`:''} ${type==='number'?'step="1"':''} dir="${key==='name'?'auto':'ltr'}">${hint?`<small>${hint}</small>`:''}</div>`;
  const select=(key,title,value,options)=>`<div class="field"><label for="net-${key}">${title}</label><select id="net-${key}" class="form-input" name="${key}">${options.map(([v,l])=>`<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`;
  const toggle=(key,title,value)=>`<div class="switch-field network-toggle"><span>${title}</span><label class="switch-line ios"><input type="checkbox" name="${key}" ${value?'checked':''} aria-label="${title}"></label></div>`;
  const servers=()=>[['','انتخاب سرور'],...data().servers.map(s=>[s.id,`${s.name} — ${s.host}`])];
@@ -85,6 +85,7 @@ function mount(ctx){
   }
   function draw(){
    if(disposed||activeTestEngine!==engine)return;
+   if(!state.test&&data().servers.length<2)return ctx.showServerRequirement(engines[engine].name);
    const opened=[...body().querySelectorAll('.network-protocol-details')].map(d=>d.open);
    show('تست تونل '+engines[engine].name,`<form data-network-test class="tunnel-builder"><p class="tunnel-help">سرور ایران و خارج را انتخاب کنید تا ارتباط، سرعت و پایداری مسیر بررسی شود.</p><div class="form-grid">${select('iran_server_id','سرور ایران',state.iran,servers())}${select('foreign_server_id','سرور خارج',state.foreign,servers())}</div>${engine==='wattunnel'?`<div class="wat-test-settings">${select('direction','جهت‌های مورد بررسی',state.direction,[['normal','ایران به خارج'],['reverse','خارج به ایران — معکوس'],['both','هر دو جهت']])}<details class="network-section"><summary>حامل‌های مورد بررسی</summary><div class="wat-carriers">${['icmp','udp','tcp','tls','ws','wss','h2','h2c','grpc'].map(c=>`<label><input type="checkbox" name="wat_carrier" value="${c}" ${state.carriers.includes(c)?'checked':''} ${pending()?'disabled':''}><bdi dir="ltr">${c.toUpperCase()}</bdi></label>`).join('')}</div></details><p class="tunnel-muted">ICMP روی IPv4 بررسی می‌شود؛ حامل UDP حالت معکوس ندارد.</p></div>`:''}${results()}<div class="form-actions network-navigation"><button type="submit" class="button primary" ${pending()?'disabled':''}>${pending()?'در حال تست…':state.test?'تست دوباره':'ساخت با تست (پیشنهادی)'}</button>${btn('ساخت بدون تست',`data-manual-network ${pending()?'disabled':''}`,'tunnel-create-untested')}${pending()?btn('توقف تست','data-cancel-network-test'):''}${btn('بازگشت','data-test-engines','network-back')}${btn('انصراف','data-close','cancel')}</div></form>`);
    const f=body().querySelector('[data-network-test]');
@@ -139,6 +140,7 @@ function mount(ctx){
   const gre=engine==='gre',saved=!t&&(!seed||seed.__resume)?creationDrafts.get(engine):null;
   let draft=copy(saved?.draft||{...cap.defaults,...(t?.settings||{}),engine,name:t?.name||'',iran_server_id:t?.iran_server_id||null,foreign_server_id:t?.foreign_server_id||null});
   if(seed)draft={...draft,...seed,engine};
+  if(!gre)draft.version=cap.versions[0];
   if(draft.preserve_client_ip===undefined)draft.preserve_client_ip=true;
   if(!t&&draft.creation_mode==='manual'){delete draft.test_id;delete draft.result_id;draft.__test=null;}
   if(!t)draft.address_source='servers';
@@ -217,7 +219,7 @@ function mount(ctx){
    return `<div class="network-server-addresses">${[['iran_server_id','آدرس ایران'],['foreign_server_id','آدرس خارج']].map(([key,title])=>`<div><span>${title}</span><bdi dir="ltr">${esc(host(draft[key]))}</bdi></div>`).join('')}</div>`;
   }
   function gostFields(){
-   return `<section class="network-engine-settings" data-gost-settings><div class="form-grid">${input('name','نام تونل',draft.name,{required:true})}${pick('version','نسخهٔ GOST',draft.version,cap.versions.filter(v=>!testedRows.length||testedRows.some(r=>r.version===v&&r.ip_family===draft.ip_family)).map(v=>[v,`GOST ${v.startsWith('2.')?'2':'3'} (${v})`]))}${pick('ip_family','ارتباط سرورها',draft.ip_family,[['ipv4','IPv4'],['ipv6','IPv6'],...(legacyDomain?[['','دامنهٔ قبلی — خودکار']]:[])].filter(([v])=>!testedRows.length||testedRows.some(r=>r.version===draft.version&&r.ip_family===v)))}${protocols()}</div>${serverFields()}${addresses()}${legacyGrpc?`<p class="tunnel-muted">روش gRPC این تونل قدیمی حفظ می‌شود.</p>${input('tunnel_port','پورت gRPC',draft.tunnel_port,{type:'number',min:1,max:65535,required:true})}`:''}</section>`;
+   return `<section class="network-engine-settings" data-gost-settings><div class="form-grid">${input('name','نام تونل',draft.name,{required:true})}${input('version','نسخهٔ GOST',draft.version,{readonly:true})}${pick('ip_family','ارتباط سرورها',draft.ip_family,[['ipv4','IPv4'],['ipv6','IPv6'],...(legacyDomain?[['','دامنهٔ قبلی — خودکار']]:[])].filter(([v])=>!testedRows.length||testedRows.some(r=>r.version===draft.version&&r.ip_family===v)))}${protocols()}</div>${serverFields()}${addresses()}${legacyGrpc?`<p class="tunnel-muted">روش gRPC این تونل قدیمی حفظ می‌شود.</p>${input('tunnel_port','پورت gRPC',draft.tunnel_port,{type:'number',min:1,max:65535,required:true})}`:''}</section>`;
   }
   function greFields(){
    return `<section class="network-engine-settings" data-gre-settings><div class="form-grid">${input('name','نام تونل',draft.name,{required:true})}${pick('transport','مدل تونل GRE',draft.transport,cap.gre_types.filter(v=>!testedRows.length||testedRows.some(r=>r.transport===v)).map(v=>[v,greNames[v]||v]))}</div>${serverFields()}${addresses()}<div class="form-grid">${protocols()}</div></section>`;
@@ -233,13 +235,12 @@ function mount(ctx){
     }
     draft.public_host=local;draft.peer_host=peer;if(gre)draft.local_endpoint=local;
    }
-   if(legacyGrpc&&draft.version!=='3.0.0')throw Error('این تونل قدیمی gRPC به GOST 3 نیاز دارد.');
    if(draft.failover&&!draft.monitor)throw Error('برای کنارگذاشتن مقصد قطع‌شده، پایش اتصال را روشن کنید.');
   }
   function draw(){
    if(disposed)return;
    const unstable=selectedRow()&&(draft.protocol==='both'?['tcp','udp']:[draft.protocol]).some(p=>selectedRow().protocols?.[p]?.status==='unstable');
-   show((t?'ویرایش تونل ':'ساخت تونل ')+engines[engine].name,`<form data-network-editor data-engine="${engine}">${!t&&draft.creation_mode==='manual'?'<p class="tunnel-muted">ساخت دستی؛ مقایسهٔ سرعت روش‌ها اجرا نمی‌شود.</p>':''}${methodSummary(draft,[server(draft.iran_server_id)?.name||'',server(draft.foreign_server_id)?.name||''])}${(gre?greFields():gostFields())+`<section class="network-port-section">${mapFields()}</section><section class="network-advanced-group">${check('preserve_client_ip','حفظ IP واقعی کاربران',draft.preserve_client_ip)}<p class="tunnel-muted">برای تشخیص IP واقعی و اعمال دقیق محدودیت دستگاه‌ها؛ فعال‌بودن این گزینه می‌تواند مصرف RAM و CPU را افزایش دهد. در حالت خاموش، اتصالات تونلی ممکن است با IP واسط دیده شوند.</p></section>`+advancedFields()}${unstable?`<label class="tunnel-check tunnel-warning"><input type="checkbox" name="accept_unstable" data-setting required ${draft.accept_unstable?'checked':''}>ناپایداری این پروتکل را در نتیجهٔ تست دیدم و استفاده از آن را تأیید می‌کنم.</label>`:''}<div class="form-actions network-navigation"><button class="button primary" type="submit">${t?'ذخیره و اعمال':'ساخت تونل'}</button>${!t?btn('بازگشت','data-back-test','network-back'):''}${btn('انصراف','data-close','cancel')}</div></form>`);
+   show((t?'ویرایش تونل ':'ساخت تونل ')+engines[engine].name,`<form data-network-editor data-engine="${engine}">${!t&&draft.creation_mode==='manual'?'<p class="tunnel-muted">ساخت دستی؛ مقایسهٔ سرعت روش‌ها اجرا نمی‌شود.</p>':''}${methodSummary(draft,[server(draft.iran_server_id)?.name||'',server(draft.foreign_server_id)?.name||''])}${(gre?greFields():gostFields())+`<section class="network-port-section">${mapFields()}</section><section class="network-advanced-group">${check('preserve_client_ip','حفظ IP واقعی کاربران',draft.preserve_client_ip)}<p class="tunnel-muted">برای نودهای V2Ray با محدودیت مبتنی بر IP روشن کنید. در تونل اختصاصی WireGuard، OpenVPN، AnyConnect، IKEv2، L2TP/IPsec یا Outline خاموش بگذارید.</p></section>`+advancedFields()}${unstable?`<label class="tunnel-check tunnel-warning"><input type="checkbox" name="accept_unstable" data-setting required ${draft.accept_unstable?'checked':''}>ناپایداری این پروتکل را در نتیجهٔ تست دیدم و استفاده از آن را تأیید می‌کنم.</label>`:''}<div class="form-actions network-navigation"><button class="button primary" type="submit">${t?'ذخیره و اعمال':'ساخت تونل'}</button>${!t?btn('بازگشت','data-back-test','network-back'):''}${btn('انصراف','data-close','cancel')}</div></form>`);
    const f=body().querySelector('[data-network-editor]');
    f.elements.name.dir='auto';
    const alertInput=f.elements.telegram_alerts;
@@ -303,4 +304,5 @@ function mount(ctx){
 }
 return {mount,label,actions,methodLabel,methodSummary};
 })();
+
 

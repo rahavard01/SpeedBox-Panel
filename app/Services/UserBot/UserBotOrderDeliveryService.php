@@ -2,6 +2,8 @@
 
 namespace App\Services\UserBot;
 
+use App\Services\BotAccountMessages;
+
 use App\Models\UserBotOrder;
 use App\Models\UserBotSession;
 use App\Models\UserBotSetting;
@@ -104,7 +106,7 @@ class UserBotOrderDeliveryService
                         'owner',
                         'pending',
                         null,
-                        $e->getMessage()
+                        $e::class
                     );
                 }
             }
@@ -136,7 +138,7 @@ class UserBotOrderDeliveryService
                     'buyer',
                     'pending',
                     null,
-                    $e->getMessage()
+                    $e::class
                 );
             }
         }
@@ -221,6 +223,7 @@ class UserBotOrderDeliveryService
         UserBotOrder $order,
         array $result
     ): array {
+        if ($order->order_type === 'store') return \App\Services\Store\StoreBot::sendApproved($order);
         $buyerSession = UserBotSession::find(
             $order->session_id
         );
@@ -239,103 +242,23 @@ class UserBotOrderDeliveryService
             $this->isBothPartner($setting);
 
         $result = array_replace($result, $order->payload['subscription_result'] ?? []);
-        $buyerText = match ($order->order_type) {
-            'buy_traffic' =>
-                "✅ {$result['traffic_gb']} گیگ ترافیک با موفقیت به اکانت زیر اضافه شد:\n\n"
-                . "👤 نام کاربری: <code>"
-                . $this->formatUsername(
-                    $result['email'] ?? null
-                )
-                . "</code>"
-                . (
-                    $this->isVolumeOrder($order)
-                        ? "\n📅 تاریخ انقضای جدید: <b>"
-                            . $this->formatTimestamp(
-                                $result['new_expired_at']
-                                ?? null
-                            )
-                            . "</b>"
-                        : ""
-                )
-                . (
-                    $this->isVolumeOrder($order)
-                        ? "\n📊 ترافیک باقی‌مانده: <b>"
-                            . $this->formatTrafficBytes(
-                                $result['traffic_remaining_bytes']
-                                ?? null
-                            )
-                            . "</b>"
-                        : ""
-                ),
-
-            'renew_account' =>
-                "✅ اکانت زیر با موفقیت تمدید شد:\n\n"
-                . "👤 <code>"
-                . $this->formatUsername(
-                    $result['email'] ?? null
-                )
-                . "</code>\n\n"
-                . "🧩 طرح: <b>"
-                . e(
-                    $this->planFullTitle(
-                        $order->payload['selected_plan']
-                        ?? [
-                            'title' =>
-                                $result['plan_title']
-                                ?? '-',
-                        ]
-                    )
-                )
-                . "</b>\n"
-                . "📅 تاریخ انقضای جدید: <b>"
-                . $this->formatTimestamp(
-                    $result['new_expired_at']
-                    ?? null
-                )
-                . "</b>",
-
-            default =>
-                "✅ اکانت شما با موفقیت ساخته شد\n\n"
-                . "👤 نام کاربری:\n<code>"
-                . $this->formatUsername(
-                    $result['email'] ?? null
-                )
-                . "</code>\n\n"
-                . "🔗 لینک سابسکرایب:\n<code>"
-                . e(
-                    (string) (
-                        $result['subscribe_url']
-                        ?? ''
-                    )
-                )
-                . "</code>",
-        };
-
-        $resultAccount = DB::table('v2_user')->where('email', $result['email'] ?? '')->first();
-        if ($resultAccount && $order->order_type === 'buy_account') {
-            $buyerText = \App\Services\BotAccountMessages::created($resultAccount, (string) ($result['subscribe_url'] ?? ''));
-        } elseif ($resultAccount && $order->order_type === 'renew_account') {
-            $buyerText = \App\Services\BotAccountMessages::renewal($resultAccount, $result,
-                $this->planFullTitle($order->payload['selected_plan'] ?? ['title' => $result['plan_title'] ?? '-']));
-        } elseif (!empty($result['reserved']) && $resultAccount) {
-            $buyerText = \App\Services\BotAccountMessages::renewal($resultAccount, $result, '');
-        } elseif ($resultAccount) {
-            $buyerText .= "\n🛡 سرویس: " . \App\Services\BotAccountMessages::service($resultAccount);
-        }
+        $resultAccount = $order->target_user_id ? DB::table('v2_user')->find($order->target_user_id)
+            : DB::table('v2_user')->where('email', $result['email'] ?? '')->first();
+        $buyerText = BotOrderMessages::fulfilled($order->order_type, $resultAccount, $result,
+            $this->planFullTitle($order->payload['selected_plan'] ?? ['title' => $result['plan_title'] ?? '-']),
+            $this->isVolumeOrder($order), $order->traffic_gb);
 
         $buyerKeyboard = $buyerSession->is_logged_in
-            ? UserBotKeyboard::user(
-                $this->isLoggedInVolumeAccount(
-                    $buyerSession
-                ), app(AccountTrafficResetPolicy::class)->hasPeriodicReset($buyerSession->account_snapshot ?: [])
-            )
+            ? UserBotKeyboard::forSession($buyerSession, $setting)
             : UserBotKeyboard::guest(
                 (bool) $setting->active_users_only,
                 $isVolumePartner && !$isBothPartner
             );
 
+        if ($buyerSession->state) $buyerKeyboard = null;
+
         if (
-            $order->order_type === 'buy_account'
+            $resultAccount && $order->order_type === 'buy_account'
             && !empty($result['subscribe_url'])
         ) {
             $response = $bot->sendPurchasedAccount(
@@ -362,11 +285,6 @@ class UserBotOrderDeliveryService
             ),
         ];
 
-        $bot->sendMessage(
-            $buyerSession->telegram_chat_id,
-            $buyerText,
-            $buyerKeyboard
-        );
     }
 
     private function disableManagerButtons(
@@ -678,6 +596,7 @@ class UserBotOrderDeliveryService
         $payload = $order->payload ?: [];
 
         return match ($order->order_type) {
+            'store' => ['type'=>'store','store_order_id'=>$result['store_order_id'] ?? null],
             'buy_traffic' => [
                 'traffic_gb' => (int) (
                     $result['traffic_gb']
@@ -749,6 +668,10 @@ class UserBotOrderDeliveryService
         $orderNo = $order->order_code
             ?: $order->id;
 
+        if ($source==='crypto' && $order->order_type==='store') {
+            return $this->managerReceiptCaption($order,null,'پرداخت رمزارزی تأیید شد')
+                ."\n".e($order->crypto_asset.' / '.$order->crypto_network)."\n<code>".e($order->crypto_tx_hash).'</code>';
+        }
         $successText = match ($source) {
             'manual' =>
                 "✅ سفارش شماره {$orderNo} با تأیید مدیر با موفقیت انجام شد.",
@@ -792,138 +715,41 @@ class UserBotOrderDeliveryService
         ) > 0;
     }
 
-    private function managerReceiptCaption(
-        UserBotOrder $order
-    ): string {
+    public function managerReceiptCaption(UserBotOrder $order, ?UserBotSession $session = null, string $heading = 'رسید پرداخت جدید'): string
+    {
         $payload = $order->payload ?: [];
-
-        $selected = data_get(
-            $payload,
-            'selected_plan',
-            []
-        );
-
-        if (!is_array($selected)) {
-            $selected = [];
+        $selected = $payload['selected_plan'] ?? [];
+        $selected = is_array($selected) ? $selected : [];
+        $session ??= UserBotSession::find($order->session_id);
+        if ($order->order_type === 'store') {
+            return BotOrderMessages::managerReceipt($heading,(string)($order->order_code ?: $order->id),
+                $session?->telegram_username ?? ($payload['telegram_username'] ?? null),'خرید محصول',
+                ['service'=>'فروشگاه','limit'=>'','store'=>true],'',$selected['title'] ?? '—',null,
+                (int)($order->card_sms_paid_at ? ($order->card_sms_payable_amount ?: $order->amount) : $order->amount),
+                $order->receipt_submitted_at ?: $order->card_sms_paid_at ?: $order->approved_at ?: now());
+        }
+        $accountEmail = $order->order_type === 'buy_account' ? $order->requested_email : $order->account_email;
+        $account = $accountEmail ? DB::table('v2_user')->where('email', $accountEmail)->first() : null;
+        $key = (string) ($selected['plan_key'] ?? $order->plan_key);
+        $type = match ($order->order_type) {
+            'buy_traffic' => 'خرید ترافیک اضافه',
+            'renew_account' => 'تمدید اکانت',
+            default => 'خرید اکانت',
+        };
+        $plan = $order->order_type === 'buy_traffic' || $this->isVolumePlanKey($key)
+            ? ($selected['group_name'] ?? $this->planFullTitle($selected)) : $this->planFullTitle($selected);
+        $selection = BotOrderMessages::selection($key, $account);
+        if ($account && $order->order_type === 'buy_traffic') {
+            $selection['service'] = BotAccountMessages::service($account);
         }
 
-        $session = UserBotSession::find(
-            $order->session_id
-        );
-
-        $orderNo = $order->order_code
-            ?: $order->id;
-
-        $telegramUsername = $session
-            ? $session->telegram_username
-            : data_get(
-                $payload,
-                'telegram_username'
-            );
-
-        $accountEmail = (
-            $session
-            && $session->account_email
-        )
-            ? $session->account_email
-            : $order->account_email;
-
-        $orderTypeText = match ($order->order_type) {
-            'buy_traffic' =>
-                $this->isVolumePlanKey(
-                    (string) data_get(
-                        $selected,
-                        'plan_key',
-                        ''
-                    )
-                )
-                    ? 'خرید ترافیک'
-                    : 'خرید ترافیک اضافه',
-
-            'renew_account' =>
-                'تمدید اکانت',
-
-            default =>
-                'خرید اکانت',
-        };
-
-        $selectedPlanKey = (string) data_get(
-            $selected,
-            'plan_key',
-            ''
-        );
-
-        $planTitle = (
-            $order->order_type === 'buy_traffic'
-            || $this->isVolumePlanKey(
-                $selectedPlanKey
-            )
-        )
-            ? (
-                !empty($selected['group_name'])
-                && $selected['group_name']
-                    !== 'طرح پیشفرض'
-                    ? UserBotPlanGroups::displayName((string) $selected['group_name'])
-                    : $this->planFullTitle(
-                        $selected
-                    )
-            )
-            : $this->planFullTitle(
-                $selected
-            );
-
-        $amount = (int) (
-            $order->card_sms_payable_amount
-            ?: $order->amount
-        );
-
-        $displayTime =
-            $order->receipt_submitted_at
-            ?: $order->card_sms_paid_at
-            ?: $order->approved_at
-            ?: $order->created_at;
-
-        $formattedTime = JalaliDateFormatter::forTelegram(
-            $displayTime ?: now(),
-            'H:i d-m-Y',
-            '-'
-        );
-
-        return "🧾 <b>رسید پرداخت جدید</b>\n\n"
-            . "🔢 شماره سفارش: <b>{$orderNo}</b>\n"
-            . "👤 کاربر تلگرام: <b>"
-            . (
-                $telegramUsername
-                    ? '@' . e(
-                        $telegramUsername
-                    )
-                    : '-'
-            )
-            . "</b>\n"
-            . "👤 نام کاربری اکانت: <code>"
-            . e(
-                $this->formatUsername(
-                    $accountEmail
-                )
-            )
-            . "</code>\n"
-            . "📦 نوع سفارش: <b>{$orderTypeText}</b>\n"
-            . "🧩 طرح: <b>"
-            . e($planTitle)
-            . "</b>\n"
-            . (
-                $order->traffic_gb
-                    ? "📊 ترافیک: <b>"
-                        . $order->traffic_gb
-                        . " گیگ</b>\n"
-                    : ""
-            )
-            . "💰 مبلغ: <b>"
-            . number_format($amount)
-            . " تومان</b>\n"
-            . "🕒 زمان: <b>"
-            . $formattedTime
-            . "</b>";
+        return BotOrderMessages::managerReceipt($heading, (string) ($order->order_code ?: $order->id),
+            $session?->telegram_username ?? ($payload['telegram_username'] ?? null), $type, $selection,
+            $account ? BotAccountMessages::username($account) : ($accountEmail ? e($this->formatUsername($accountEmail)) : 'خودکار'),
+            $plan, $order->order_type === 'buy_traffic' ? (int) $order->traffic_gb : null,
+            (int) ($order->card_sms_paid_at ? ($order->card_sms_payable_amount ?: $order->amount) : $order->amount),
+            $order->receipt_submitted_at ?: $order->card_sms_paid_at ?: $order->approved_at ?: $order->created_at ?: now(),
+            $payload['offer_title'] ?? null);
     }
 
     private function formatUsername(

@@ -22,7 +22,7 @@ unchanged_migrations = {'migration-already-applied', 'legacy-already-applied'}
 blocked_migrations = {'migration-block', 'applied-migration-changed', 'legacy-applied-changed',
                       'legacy-unreviewed', 'legacy-duplicate'}
 scenarios = ['success', 'dirty', 'busy', 'real-storage', 'backup-fail', 'cache-fail', 'health-fail',
-             'migration-fail', 'dependency-fail', 'agent-fail']
+             'migration-fail', 'dependency-fail', 'agent-fail', 'prerequisite-fail', 'legacy-prerequisite']
 for scenario in [*scenarios, *sorted(successful_migrations | unchanged_migrations | blocked_migrations)]:
     with tempfile.TemporaryDirectory(prefix='speedbox-safe-update-') as temp:
         base=Path(temp);publish=base/'publisher';origin=base/'origin.git';project=base/'project';tools=base/'bin';tools.mkdir()
@@ -31,7 +31,13 @@ for scenario in [*scenarios, *sorted(successful_migrations | unchanged_migration
         run(['git','-C',str(publish),'config','user.email','fixture@example.test'])
         run(['git','-C',str(publish),'config','core.hooksPath',os.devnull])
         (publish/'scripts').mkdir();(publish/'app').mkdir()
-        (publish/'update.sh').write_text((source/'update.sh').read_text())
+        current_update = (source/'update.sh').read_text()
+        previous_update = current_update
+        if scenario == 'legacy-prerequisite':
+            start = current_update.index('# The incoming release owns its prerequisites.')
+            end = current_update.index('if [[ "$OLD" = "$TARGET"', start)
+            previous_update = current_update[:start] + current_update[end:]
+        (publish/'update.sh').write_text(previous_update)
         (publish/'scripts/update-database.php').write_text('<?php // mocked deployment helper\n')
         (publish/'scripts/build-agent.sh').write_text('#!/usr/bin/env bash\nexit 0\n')
         (publish/'composer.json').write_text('{}\n')
@@ -58,6 +64,13 @@ for scenario in [*scenarios, *sorted(successful_migrations | unchanged_migration
         run(['git','clone','-q',str(origin),str(project)])
         run(['git','-C',str(project),'config','core.hooksPath',os.devnull])
         (publish/'app/version.txt').write_text('new')
+        if scenario in {'legacy-prerequisite', 'prerequisite-fail'}:
+            directory = publish/'scripts/smartdns'
+            directory.mkdir()
+            (directory/'runtime-prerequisites.sh').write_text(
+                '#!/bin/bash\n[[ "$1" = panel ]] || exit 3\necho prereq-panel >> "$TEST_LOG"\n'
+                '[[ "$TEST_SCENARIO" != prerequisite-fail ]] || { echo package-fixture-error >&2; exit 2; }\n')
+            (publish/'update.sh').write_text(current_update)
         if scenario=='dependency-fail':(publish/'composer.lock').write_text('{"fixture":true}\n')
         if scenario=='agent-fail':
             (publish/'scripts/build-agent.sh').write_text('#!/usr/bin/env bash\necho artifact-preflight-fixture >&2\nexit 2\n')
@@ -162,10 +175,17 @@ esac
             (earlier/'.successful').write_text(namespace.name.removeprefix('panel-')+'\n')
             link=namespace/'update-20260101-000004-DDDDDDDD'
             link.symlink_to(manual,target_is_directory=True)
-        result=subprocess.run(['bash',str(project/'update.sh')],cwd=project,env=env,capture_output=True,text=True)
+        updater = project/'update.sh'
+        if scenario == 'legacy-prerequisite':
+            run(['git','-C',str(project),'fetch','origin','main'])
+            run(['git','-C',str(project),'merge-base','--is-ancestor','HEAD',target])
+            updater = base/'incoming-update.sh'
+            updater.write_text(run(['git','-C',str(project),'show',f'{target}:update.sh']).stdout)
+            env.update(SPEEDBOX_UPDATE_SNAPSHOT='1', SPEEDBOX_UPDATE_PROJECT=str(project), SPEEDBOX_UPDATE_COMMIT=target)
+        result=subprocess.run(['bash',str(updater)],cwd=project,env=env,capture_output=True,text=True)
         check(result.stdout.count('PANEL UPDATER') == 1,scenario+' banner printed exactly once by snapshot')
         if result.returncode not in [0,1] and scenario=='success':raise AssertionError(result.stdout+result.stderr)
-        expected_success = scenario in successful_migrations | unchanged_migrations | {'success'}
+        expected_success = scenario in successful_migrations | unchanged_migrations | {'success', 'legacy-prerequisite'}
         check((result.returncode==0)==expected_success,scenario+' exit status '+result.stdout+result.stderr)
         head=run(['git','-C',str(project),'rev-parse','HEAD']).stdout.strip()
         check(head==(target if expected_success or scenario=='migration-fail' else old),scenario+' expected commit')
@@ -188,6 +208,14 @@ esac
         if scenario=='agent-fail':
             check('SIGUSR2' not in (base/'calls.log').read_text(),'agent failure before pausing queue')
             check('artifact-preflight-fixture' in result.stderr,'target artifact preflight ran')
+        if scenario in {'legacy-prerequisite', 'prerequisite-fail'}:
+            calls = (base/'calls.log').read_text()
+            check('prereq-panel' in calls, scenario+' used the incoming release prerequisite')
+            if scenario == 'prerequisite-fail':
+                check('package-fixture-error' in result.stderr and 'SIGUSR2' not in calls, 'prerequisite failed before maintenance')
+            else:
+                check(calls.index('prereq-panel') < calls.index('SIGUSR2'), 'legacy upgrade checked prerequisites before maintenance')
+                check(not updater.exists(), 'updater discarded only the private snapshot')
         if scenario=='busy':check('SIGCONT' in (base/'calls.log').read_text(),'busy worker resumed before maintenance')
         if scenario in successful_migrations:
             check((base/'migrated').is_file(),scenario+' reviewed migration included')

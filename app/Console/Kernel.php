@@ -5,6 +5,9 @@ namespace App\Console;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
 use App\Services\AnnouncementDueRunner;
+use App\Services\SmartDnsAsn;
+use App\Services\SmartDnsProxyPilot;
+use App\Services\TelegramBroadcast\BroadcastWorker;
 use App\Services\V2UserExpiryRunner;  // ← ایمپورت درست است
 use App\Services\BotPaymentMessageCleanupRunner;
 use App\Services\ReceiptAiAutoApproveRunner;
@@ -21,16 +24,50 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
+        $schedule->call(fn () => \App\Services\Store\Store::expire())
+            ->everyMinute()->name('store:expire')->withoutOverlapping(5);
+        $schedule->command('store:prices')->everyFiveMinutes()->withoutOverlapping(10)->runInBackground();
+        $schedule->command('growth:partners')->everyMinute()->withoutOverlapping(10)->runInBackground();
+        $schedule->command('growth:settle')->everyMinute()->withoutOverlapping(10)->runInBackground();
         $schedule->call(fn () => \App\Services\OperatorFilters::schedule())
             ->everyMinute()->name('nodes:operator-filters')->withoutOverlapping();
         $schedule->job(new \App\Jobs\ObserveOperatorFilters)
             ->everyMinute()->name('nodes:observe-operator-filters');
         $schedule->call(fn () => app(\App\Services\WireGuardService::class)->tick())
             ->everyMinute()->name('wireguard:sync')->withoutOverlapping();
+        $schedule->call(fn () => app(\App\Services\OutlineService::class)->tick())
+            ->everyMinute()->name('outline:sync')->withoutOverlapping();
+        $schedule->call(fn () => app(\App\Services\SmartDnsService::class)->tick())
+            ->everyMinute()->name('smartdns:sync')->withoutOverlapping(1);
+        $schedule->command('smartdns:refresh-ingress-access')
+            ->everyMinute()->runInBackground();
+        $schedule->command('smartdns:sync-asn')
+            ->everyFiveMinutes()->when($this->ifWorkDue(fn () => SmartDnsAsn::candidates()->exists()))
+            ->runInBackground();
+        $schedule->command('smartdns:refresh-knowledge')->everyFiveMinutes()->runInBackground();
+        $schedule->command('smartdns:sync-proxy')
+            ->everyMinute()->when($this->ifWorkDue(fn () => SmartDnsProxyPilot::pendingSync()->exists()))
+            ->runInBackground();
+        $schedule->call(fn () => app(\App\Services\SmartDnsLab::class)->prune())->everyFifteenMinutes();
+        $schedule->call(fn () => app(\App\Services\IpsecService::class)->tick())
+            ->everyMinute()->name('ipsec:sync')->withoutOverlapping();
         $schedule->call(fn () => app(\App\Services\AnyConnectService::class)->tick())
             ->everyMinute()->name('anyconnect:sync')->withoutOverlapping();
+        $schedule->call(fn () => \App\Services\VpnCleanup::dispatchDue())
+            ->everyMinute()->name('vpn:cleanup')->withoutOverlapping(2);
+        $schedule->call(fn () => app(\App\Services\VpnTransferService::class)->resumeInterrupted())
+            ->everyFiveMinutes()->name('vpn:recover-transfers')->withoutOverlapping();
         $schedule->call(fn () => app(\App\Services\AnyConnectService::class)->pollOnline())
-            ->everyFifteenSeconds()->name('anyconnect:online')->withoutOverlapping();
+            ->everyFiveSeconds()->name('anyconnect:online')->withoutOverlapping();
+        $schedule->call(fn () => app(\App\Services\ManagedVpnOnline::class)->dispatch())
+            ->everyFiveSeconds()->name('managed-vpn:online')->withoutOverlapping();
+        $schedule->call(function () {
+            if (\Illuminate\Support\Facades\Schema::hasTable('speedbox_openvpn_sessions')) {
+                \Illuminate\Support\Facades\DB::table('speedbox_openvpn_sessions')
+                    ->where(fn ($q) => $q->where('durable', false)->orWhereNotNull('closed_at'))
+                    ->where('expires_at','<',time()-30*86400)->delete();
+            }
+        })->daily()->name('openvpn:prune-sessions')->withoutOverlapping();
         $schedule->call(fn () => app(\App\Services\PanelWalletLowBalanceRunner::class)->tick())
             ->everyMinute()->name('panel-wallet:low-balance-warning')->withoutOverlapping();
         $schedule->call(fn () => app(\App\Services\SubscriptionReservationService::class)->tick())
@@ -40,7 +77,7 @@ class Kernel extends ConsoleKernel
 
         $schedule->call(fn () => app(\App\Services\TunnelOutageMonitor::class)->tick())
             ->everyMinute()->name('tunnels:outage-monitor')->withoutOverlapping();
-        $schedule->call(fn () => \Illuminate\Support\Facades\DB::table('speedbox_connection_leases')->where('expires_at', '<=', time())->delete())
+        $schedule->call(fn () => app(\App\Services\ConnectionAdmission::class)->pruneExpired())
             ->everyMinute()->name('connections:expired-leases')->withoutOverlapping();
         $schedule->call(fn () => app(\App\Services\SubscriptionTrafficReset::class)->tick())
             ->everyMinute()->name('subscription:traffic-reset')->withoutOverlapping();
@@ -119,6 +156,11 @@ class Kernel extends ConsoleKernel
         $schedule->command('crypto:verify-topups')->everyFiveMinutes()->withoutOverlapping();
 
         $schedule->command('userbot:verify-crypto-orders')->everyFiveMinutes()->withoutOverlapping();
+        $schedule->command('userbot:sync-public-usernames')->everyThirtyMinutes()->withoutOverlapping()->runInBackground();
+        $schedule->command('telegram:broadcast-work')
+            ->everyTenSeconds()->when($this->ifWorkDue(fn () => app(BroadcastWorker::class)->hasDueCampaigns()))
+            ->runInBackground();
+        $schedule->command('telegram:broadcast-work --prune')->dailyAt('03:40')->runInBackground();
 
         $schedule->call(function () {
             app(ReceiptAiAutoApproveRunner::class)->tick();
@@ -128,6 +170,19 @@ class Kernel extends ConsoleKernel
         ->withoutOverlapping()
         ->evenInMaintenanceMode();
 
+    }
+
+    // Check on every scheduled occurrence. On an inconclusive check, let the
+    // original command run and perform its own validation and locking.
+    private function ifWorkDue(\Closure $check): \Closure
+    {
+        return static function () use ($check): bool {
+            try {
+                return $check();
+            } catch (\Throwable) {
+                return true;
+            }
+        };
     }
 
     /**

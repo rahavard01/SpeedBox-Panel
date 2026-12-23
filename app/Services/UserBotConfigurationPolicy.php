@@ -38,11 +38,6 @@ final class UserBotConfigurationPolicy
         if (!$card && (!empty($data['card_sms_auto_approve_enabled']) || !empty($data['card_ai_auto_approve_enabled']))) {
             $errors['card_payment_enabled'] = 'برای فعال‌سازی تأیید خودکار رسید، پرداخت کارت به کارت باید فعال باشد';
         }
-        foreach (['help_ios' => 'iOS', 'help_android' => 'Android', 'help_windows' => 'Windows'] as $field => $label) {
-            if (trim((string) ($data[$field] ?? '')) === '') {
-                $errors[$field] = "برای فعال‌سازی ربات کاربران، راهنمای اتصال {$label} را وارد کنید";
-            }
-        }
         if (!empty($data['force_channel_join_enabled']) && trim((string) ($data['force_channel_join_chat'] ?? '')) === '') {
             $errors['force_channel_join_chat'] = 'برای فعال‌سازی عضویت اجباری، آیدی کانال تلگرام را وارد کنید';
         }

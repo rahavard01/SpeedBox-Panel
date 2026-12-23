@@ -16,7 +16,7 @@ window.SpeedboxTunnelCdn=(()=>{
  }
  function certificateFields(c){
   const saved=c.has_saved_secret&&c.saved_secret_mode===c.cert_mode;
-  if(c.cert_mode==='content')return text('cert_content','محتوای گواهی',c.cert_content||'',{area:true,required:true,placeholder:'-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----'})+text('key_content','محتوای کلید خصوصی',c.key_content||'',{area:true,required:!saved,placeholder:'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----',hint:saved?'کلید خصوصی ثبت شده است؛ خالی‌گذاشتن این کادر، کلید قبلی را حذف نمی‌کند.':''});
+  if(c.cert_mode==='content')return text('cert_content','محتوای گواهی',c.cert_content||'',{area:true,required:true,placeholder:'-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----'})+text('key_content','محتوای کلید خصوصی',c.key_content||'',{area:true,required:!saved,placeholder:'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'});
   if(c.cert_mode==='file')return text('cert_file','مسیر فایل گواهی',c.cert_file||'',{required:true})+text('key_file','مسیر فایل کلید خصوصی',c.key_file||'',{required:true});
   const email=text('email','ایمیل ACME',c.email||'',{type:'email',placeholder:'اختیاری'});
   if(c.cert_mode==='http')return email+text('http_port','پورت چالش HTTP',c.http_port||80,{type:'number',required:true,hint:'درخواست اعتبارسنجی روی پورت عمومی ۸۰ باید به این سرویس برسد.'});
@@ -27,6 +27,7 @@ window.SpeedboxTunnelCdn=(()=>{
   const method=form.querySelector('[data-cdn-cert-mode]');if(method)c.cert_config.cert_mode=method.value;
   for(const el of form.querySelectorAll('[data-cdn-field]')){
    const key=el.dataset.cdnField;let value=el.type==='number'?Number(el.value):el.value;
+   if(key==='key_content' && el.dataset.loadedKey) continue;
    if(key==='dns_env'){
     value={};for(const line of el.value.split(/\r?\n/).filter(x=>x.trim())){const i=line.indexOf('=');if(i<1){el.setCustomValidity('هر خط را به شکل KEY=VALUE وارد کنید.');continue;}value[line.slice(0,i).trim()]=line.slice(i+1).trim();}if(!el.value.trim()||Object.keys(value).length)el.setCustomValidity('');
    }
@@ -36,9 +37,13 @@ window.SpeedboxTunnelCdn=(()=>{
   if(c.cert_config.cert_mode==='dns')window.SpeedboxCertificateDns.capture(form,c.cert_config,{context:'tunnel'});
  }
  function stamp(d,m){const clean=copy(d);delete clean.__cdnMessage;delete clean.__cdnPending;delete clean.__test;delete clean.__ports;if(clean.cdn)delete clean.cdn.test_id;return JSON.stringify([clean,m]);}
- function bind(form,d,m,{api,captureAll,redraw,payload,toast=()=>{}}){
+ function bind(form,d,m,{api,captureAll,redraw,payload,toast=()=>{},tunnelId}){
   const section=form.querySelector('.tunnel-cdn-settings');if(!section)return;
   for(const el of section.querySelectorAll('[data-cdn-mode],[data-cdn-cert-mode]'))el.addEventListener('change',()=>{captureAll();capture(form,d);d.cdn.test_id=null;d.__cdnMessage='';redraw();});
+  if(d.cdn?.cert_config?.cert_mode==='content') {
+    const cert=d.cdn.cert_config;
+    window.SpeedboxCopy.certificate(section,'tunnel',tunnelId,cert.has_saved_secret && cert.saved_secret_mode==='content',toast);
+  }
   if(d.cdn?.cert_config?.cert_mode==='dns')window.SpeedboxCertificateDns.bind(section,d.cdn.cert_config,{context:'tunnel',onChange:()=>{captureAll();d.cdn.test_id=null;d.__cdnMessage='';redraw();}});
   const status=section.querySelector('[data-cdn-status]'),button=section.querySelector('[data-cdn-test]'),cancel=section.querySelector('[data-cdn-cancel]');if(!button)return;
   let polling=false;

@@ -38,8 +38,12 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   const modalBackdrop = scope.getElementById('modalBackdrop');
   const titles = {
     wireguard:'مدیریت WireGuard',
+    openvpn:'مدیریت \u2066OpenVPN\u2069',
+    ipsec:'مدیریت IPsec',
+    outline:'مدیریت \u2066Outline\u2069',
+    smartdns:'مدیریت \u2066Smart DNS\u2069',
     anyconnect:'مدیریت \u2066AnyConnect\u2069',
-    tunnels:'مدیریت تونل‌ها', configuration:'پیکربندی سیستم', overview:'داشبورد', servers:'مدیریت سرورها', nodes:'مدیریت نودها', 'emergency-configs':'کانفیگ‌های اضطراری',
+    tunnels:'مدیریت تونل‌ها', configuration:'پیکربندی سیستم', overview:'داشبورد', servers:'مدیریت سرورها', nodes:'مدیریت نودهای V2Ray', 'emergency-configs':'کانفیگ‌های اضطراری',
     plans:'مدیریت پلن‌ها', routing:'گروه‌های دسترسی و مسیریابی', settings:'تنظیمات سرورها',
     'site-settings':'تنظیمات سایت', 'security-settings':'تنظیمات امنیت',
     'subscription-settings':'تنظیمات سابسکرایب', 'server-settings':'تنظیمات سرورها',
@@ -53,9 +57,9 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   const escape = value => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   const faDigits = value => String(value ?? '').replace(/[0-9]/g, digit => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
   const number = value => Number(value || 0).toLocaleString('fa-IR');
-  const bytes = value => { let n=Number(value||0), u=['B','KB','MB','GB','TB'], i=0; while(n>=1024&&i<u.length-1){n/=1024;i++} return `${n.toFixed(i?1:0)} ${u[i]}`; };
+  const bytes = window.SpeedboxInfrastructure.formatBytes;
   const timeAgo = ts => { if(!ts)return 'هنوز متصل نشده'; const s=Math.max(0,Math.floor(Date.now()/1000-Number(ts))); if(s<60)return `${faDigits(s)} ثانیه پیش`; if(s<3600)return `${faDigits(Math.floor(s/60))} دقیقه پیش`; if(s<86400)return `${faDigits(Math.floor(s/3600))} ساعت پیش`; return `${faDigits(Math.floor(s/86400))} روز پیش`; };
-  const statusLabel = s => ({online:'آنلاین',deploying:'در حال نصب',failed:'ناموفق',draft:'آماده نصب',degraded:'نیازمند بررسی',queued:'در صف',running:'در حال اجرا',succeeded:'موفق',released:'بازگشت به صف',cancelled:'متوقف شد',offline:'آفلاین'}[s]||s||'نامشخص');
+  const statusLabel = s => ({not_seen:'نامشخص',online:'آنلاین',deploying:'در حال نصب',failed:'ناموفق',draft:'آماده نصب',degraded:'نیازمند بررسی',queued:'در صف',running:'در حال اجرا',succeeded:'موفق',released:'بازگشت به صف',cancelled:'متوقف شد',offline:'آفلاین'}[s]||s||'نامشخص');
   const badge = (s, label) => `<span class="badge ${escape(s)}">${escape(label||statusLabel(s))}</span>`;
 
   async function api(path='', options={}) {
@@ -72,7 +76,8 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     if(mutation && savingCount) throw new Error('لطفاً تا پایان عملیات جاری صبر کنید.');
     const finish = mutation && !options.background ? savingOverlay(operationMessage(path, method, action)) : () => {};
     try {
-      const response = await fetch(apiBase + path, {
+      const url = path === '/panel/dashboard/online' ? '/api' + path : apiBase + path;
+      const response = await fetch(url, {
         ...options, signal,
         headers:{'Accept':'application/json','Content-Type':'application/json','Authorization':`Bearer ${token}`,...(options.headers||{})}
       });
@@ -88,24 +93,24 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     } finally { finish(); }
   }
   function operationMessage(path, method, action){
-    if(method==='DELETE'||action==='delete')return 'در حال حذف…';
-    if(path.endsWith('/cancel'))return 'در حال لغو عملیات…';
-    if(path.endsWith('/clone'))return 'در حال ساخت کپی…';
-    if(['/tunnel-tests','/network-tunnel-tests','/tunnel-cdn-tests'].includes(path))return 'در حال شروع بررسی اتصال…';
-    if(path==='/nodes/order')return 'در حال ذخیرهٔ ترتیب…';
-    if(path.startsWith('/keys/'))return 'در حال تولید کلید…';
-    if(path==='/nodes/certificate-fingerprint')return 'در حال دریافت اثرانگشت گواهی…';
-    if(action==='optimize')return 'در حال شروع بهینه‌سازی…';
-    if(action==='update')return 'در حال شروع به‌روزرسانی…';
-    if(action==='logs')return 'در حال دریافت گزارش…';
-    if(action||/\/(?:deploy|warp)$/.test(path))return 'در حال اجرای عملیات…';
-    return 'در حال ذخیره…';
+    if(method==='DELETE'||action==='delete')return 'در حال حذف';
+    if(path.endsWith('/cancel'))return 'در حال لغو عملیات';
+    if(path.endsWith('/clone'))return 'در حال ساخت کپی';
+    if(['/tunnel-tests','/network-tunnel-tests','/tunnel-cdn-tests'].includes(path))return 'در حال شروع بررسی اتصال';
+    if(path==='/nodes/order')return 'در حال ذخیرهٔ ترتیب';
+    if(path.startsWith('/keys/'))return 'در حال تولید کلید';
+    if(path==='/nodes/certificate-fingerprint')return 'در حال دریافت اثرانگشت گواهی';
+    if(action==='optimize')return 'در حال شروع بهینه‌سازی';
+    if(action==='update')return 'در حال شروع به‌روزرسانی';
+    if(action==='logs')return 'در حال دریافت گزارش';
+    if(action||/\/(?:deploy|warp)$/.test(path))return 'در حال اجرای عملیات';
+    return 'در حال ذخیره';
   }
   function savingOverlay(message){
     savingCount++;
     const target = !modalBackdrop.hidden ? overlay.querySelector('.infrastructure-modal') : content;
     const layer=document.createElement('div'); layer.className='creating-overlay'; layer.role='status'; layer.setAttribute('aria-live','polite');
-    layer.innerHTML='<div class="creating-box"><span>'+escape(message)+'</span><i class="fas fa-spinner fa-spin" aria-hidden="true"></i></div>';
+    layer.innerHTML='<div class="creating-box">'+progressFeedback(message)+'</div>';
     target.appendChild(layer); target.setAttribute('aria-busy','true');
     return () => { savingCount--; layer.remove(); target.removeAttribute('aria-busy'); };
   }
@@ -113,8 +118,8 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   function toast(message,type='success'){
     if (!disposed && message) (notify[type] || notify.notif)(message, { mode: 'global' });
   }
-  function empty(title){ return `<div class="empty"><strong>${escape(title)}</strong></div>`; }
-  function loadingTable(headers,kind=''){const markup=`<div class="table-wrap"><table><thead><tr>${headers.map(label=>`<th>${escape(label)}</th>`).join('')}</tr></thead><tbody><tr><td class="entity-loading-cell" colspan="${headers.length}">${loading()}</td></tr></tbody></table></div>`;return kind?entityCardLayout(markup,kind):markup;}
+  function empty(title){ return `<div class="empty" dir="rtl"><strong>${escape(title)}</strong></div>`; }
+  function loadingTable(headers,kind=''){const markup=`<div class="table-wrap"><table><thead><tr>${headers.map(label=>`<th>${escape(label)}</th>`).join('')}</tr></thead><tbody><tr><td class="entity-loading-cell" colspan="${headers.length}">${window.SpeedboxVpnManagement.feedback("loading")}</td></tr></tbody></table></div>`;return kind?entityCardLayout(markup,kind):markup;}
   // Preserve the viewport at the time of the DOM update, not before a request:
   // the user may scroll while a quiet refresh is in flight.
   function saveListPosition(target){
@@ -155,7 +160,10 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     if(focused&&!focused.isConnected&&focusSelector)target.querySelector(focusSelector)?.focus({preventScroll:true});
     restore();
   }
-  function loading(){ return '<div class="loading" role="status" aria-live="polite"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span>در حال دریافت اطلاعات…</span></div>'; }
+  function progressFeedback(text) {
+    return `<span class="panel-feedback" dir="rtl"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span class="panel-feedback__text">${escape(text)}</span><span aria-hidden="true">...</span></span>`;
+  }
+  function loading(){ return '<div class="loading" role="status" aria-live="polite">'+progressFeedback('در حال دریافت اطلاعات')+'</div>'; }
   let modalRevision=0, modalPagePosition=null;
   function openModal(title,body,options={}){
     modalRevision++;
@@ -173,19 +181,23 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     const selection=focused&&typeof focused.selectionStart==='number'?[focused.selectionStart,focused.selectionEnd]:null;
     modalCloseHandler=options.onClose||null;
     nodeEditorDispose?.(); nodeEditorDispose=null;
-    overlay.querySelector('.infrastructure-modal').classList.toggle('node-modal',!!options.node||['wireguard','anyconnect'].includes(options.kind));
-    for(const kind of ['group','routing','plan','server','server-delete','job','emergency','emergency-delete','tunnel','wireguard','anyconnect']) overlay.querySelector('.infrastructure-modal').classList.toggle(`${kind}-modal`, options.kind===kind);
+    overlay.querySelector('.infrastructure-modal').classList.toggle('node-modal',!!options.node||['wireguard','anyconnect','openvpn','ipsec','outline','smartdns'].includes(options.kind));
+    for(const kind of ['group','routing','plan','server','server-delete','job','emergency','emergency-delete','tunnel','wireguard','anyconnect','openvpn','ipsec','outline','smartdns','smartdns-engine']) overlay.querySelector('.infrastructure-modal').classList.toggle(`${kind}-modal`, options.kind===kind);
     scope.getElementById('modalTitle').textContent=title;
     const modalBody=scope.getElementById('modalBody');
     modalBody.innerHTML=body;
+    modalBody.querySelectorAll('pre.log-box').forEach(log => renderLog(log, log.textContent));
     const form=modalBody.querySelector('form');
     const container=form || modalBody;
-    if(!options.node){const fields=document.createElement('div'); fields.className='modal-fields';
+    if(!options.node&&!options.bare){const fields=document.createElement('div'); fields.className='modal-fields';
       [...container.children].filter(child=>!child.classList.contains('form-actions')).forEach(child=>fields.appendChild(child));
       container.prepend(fields);}
     let actions=container.querySelector('.form-actions');
     if(!actions){actions=document.createElement('div');actions.className='form-actions';container.appendChild(actions);}
-    if(!container.querySelector('[data-close]')) actions.insertAdjacentHTML('beforeend',`<button class="button cancel" type="button" data-close>${form?'انصراف':'بستن'}</button>`);
+    if(!container.querySelector('[data-close]')){
+      const canCancel=form||actions.querySelector('.server-delete-confirm,[data-confirm-network]');
+      actions.insertAdjacentHTML('beforeend',`<button class="button cancel" type="button" data-close>${canCancel?'انصراف':'بستن'}</button>`);
+    }
     modalBody.querySelectorAll('[data-close]').forEach(button=>{button.classList.add('cancel');button.onclick=closeModal;});
     const preserve=options.preserveView??(visible&&previousTitle===title&&previousForm!==null&&previousForm===signature(form));
     modalBackdrop.hidden=false; document.body.style.overflow='hidden';
@@ -200,12 +212,14 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       for(const el of modalBody.querySelectorAll('details')){const states=disclosures.get(el.querySelector('summary')?.textContent);if(states?.length)el.open=states.shift();}
       restore();if(options.kind!=='tunnel')requestAnimationFrame(restore);}else modalBackdrop.scrollTop=0;
   }
-  function closeModal(force=false){ if(savingCount && force!==true)return; modalRevision++; nodeEditorDispose?.();nodeEditorDispose=null;const wasVisible=!modalBackdrop.hidden;modalBackdrop.hidden=true; document.body.style.overflow='';if(wasVisible&&force!==true&&modalPagePosition)window.scrollTo({left:modalPagePosition.left,top:modalPagePosition.top,behavior:'instant'});modalPagePosition=null;const handler=modalCloseHandler;modalCloseHandler=null;handler?.(); }
+  function closeModal(force=false){ if(savingCount && force!==true)return; window.SpeedboxCopy?.cancel();
+    modalBackdrop.querySelectorAll('input[type=password],textarea.infra-private,textarea[data-manual-pem]').forEach(el => { el.value = ''; el.defaultValue = ''; });
+    modalRevision++; nodeEditorDispose?.();nodeEditorDispose=null;const wasVisible=!modalBackdrop.hidden;modalBackdrop.hidden=true; document.body.style.overflow='';if(wasVisible&&force!==true&&modalPagePosition)window.scrollTo({left:modalPagePosition.left,top:modalPagePosition.top,behavior:'instant'});modalPagePosition=null;const handler=modalCloseHandler;modalCloseHandler=null;handler?.(); }
   modalBackdrop.addEventListener('click',e=>{if(e.target===modalBackdrop)closeModal()});
 
   async function loadView(){
     const currentView = state.view;
-    if(!content.children.length && !['overview','servers','nodes','plans','routing'].includes(currentView)) content.innerHTML=loading();
+    if(!content.children.length && !['overview','servers','nodes','plans','routing','wireguard','anyconnect','openvpn','ipsec','outline','smartdns'].includes(currentView)) content.innerHTML=loading();
     try{
       if(currentView==='overview') await loadOverview();
       if(currentView==='servers') await loadServers();
@@ -218,6 +232,18 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       if(currentView==='wireguard') {
         tunnelSession?.dispose();
         tunnelSession=window.SpeedboxWireGuard.mount(content,{api,toast,openModal,closeModal,modalBody:()=>scope.getElementById('modalBody'),enhanceControls,entityLayout:entityCardLayout,operationStatus,showDeployments,isBusy:()=>savingCount>0});
+        await tunnelSession.load();
+      }
+      if (['ipsec', 'outline', 'smartdns'].includes(currentView)) {
+        tunnelSession?.dispose();
+        tunnelSession = window.SpeedboxManagedService.mount(content, {api,toast,openModal,closeModal,
+          modalBody:()=>scope.getElementById('modalBody'),enhanceControls,entityLayout:entityCardLayout,operationStatus,showDeployments,isBusy:()=>savingCount>0}, currentView);
+        await tunnelSession.load();
+      }
+      if (currentView === 'openvpn') {
+        tunnelSession?.dispose();
+        tunnelSession = window.SpeedboxOpenVpn.mount(content, {api,toast,openModal,closeModal,
+          modalBody:()=>scope.getElementById('modalBody'),enhanceControls,entityLayout:entityCardLayout,operationStatus,showDeployments,isBusy:()=>savingCount>0});
         await tunnelSession.load();
       }
       if (currentView === 'anyconnect') {
@@ -236,8 +262,39 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       if(currentView==='plans') await loadPlans();
       if(currentView==='routing') await loadRouting();
       if(currentView==='configuration' || configurationViews[currentView]) await loadSystemConfiguration();
-    }catch(e){ if(disposed || e.name==='AbortError')return; content.innerHTML=empty('دریافت اطلاعات ناموفق بود'); toast(e.message,'error'); }
+    }catch(e){ if(disposed || e.name==='AbortError')return; content.innerHTML=window.SpeedboxVpnManagement.feedback('error'); toast(e.message,'error'); }
   }
+
+  // The main admin dashboard counts distinct accounts, including multi-country sessions.
+  let onlineUsers = null, presenceTimer = null, presenceRequest = null;
+  function stopPresence(){
+    clearTimeout(presenceTimer);
+    presenceRequest?.abort();
+    presenceRequest = null;
+  }
+  async function refreshPresence(){
+    if(disposed || document.hidden || state.view !== 'overview' || presenceRequest) return;
+    clearTimeout(presenceTimer);
+    const request = presenceRequest = new AbortController();
+    try {
+      const {data} = await api('/panel/dashboard/online', {signal:request.signal});
+      if(request !== presenceRequest || !Number.isInteger(data?.usersOnline) || data.usersOnline < 0
+        || !Number.isInteger(data.onlineIps) || data.onlineIps < data.usersOnline) return;
+      onlineUsers = data.usersOnline;
+      const value = content.querySelector('.stat-icon-user-check .stat-value');
+      if(value) value.textContent = faDigits(onlineUsers);
+    } catch {
+      // A missing report must not reset the last valid reading to zero.
+    } finally {
+      if(request === presenceRequest){
+        presenceRequest = null;
+        presenceTimer = setTimeout(refreshPresence, 5000);
+      }
+    }
+  }
+  const onPresenceVisibility = () => document.hidden ? stopPresence() : refreshPresence();
+  document.addEventListener('visibilitychange', onPresenceVisibility);
+  window.addEventListener('focus', refreshPresence);
 
   function renderOverview(o,initial=false){
     content.innerHTML=`
@@ -246,15 +303,17 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       <section class="panel-card dashboard-summary" aria-labelledby="dashboard-summary-title">
       <div class="panel-head"><h2 class="dashboard-card-title" id="dashboard-summary-title"><i class="fas fa-list" aria-hidden="true"></i><span>صورت وضعیت زیرساخت</span></h2></div>
       <div class="stats-grid">
-        ${stat('سرورهای مدیریت‌شده',o.managed_servers,'server','servers')}
-        ${stat('نودهای فعال',`${o.online_nodes} / ${o.nodes}`,'project-diagram','nodes')}
-        ${stat('تونل‌های متصل',`${o.connected_tunnels ?? 0} / ${o.tunnels ?? 0}`,'exchange-alt','tunnels')}
-        ${stat('کاربران فعال',o.active_users,'users')}
+        ${stat('سرورهای مدیریت‌شده',o.managed_servers ?? '—','server','servers')}
+        ${stat('نودهای فعال V2Ray',initial?'—':`${o.online_nodes} / ${o.nodes}`,'project-diagram','nodes')}
+        ${stat('تونل‌های متصل',initial?'—':`${o.connected_tunnels ?? 0} / ${o.tunnels ?? 0}`,'exchange-alt','tunnels')}
+        ${stat('سرویس‌های فعال',o.services == null ? '—' : `${o.active_services} / ${o.services}`,'shield-alt')}
+        ${stat('کاربران فعال',o.active_users ?? '—','users')}
+        ${stat('کاربران آنلاین',onlineUsers ?? '—','user-check')}
       </div>
       </section>
       <div class="dashboard-grid">
         <article class="panel-card"><div class="panel-head"><h2 class="dashboard-card-title">${dashboardIcon('Server')}<span>آخرین سرورها</span></h2><button class="button secondary small invoice-surface-button" data-go="servers">مشاهده همه</button></div>${initial?loading():recentServerCards(state.servers.slice(0,6))}</article>
-        <article class="panel-card"><div class="panel-head"><h2 class="dashboard-card-title">${dashboardIcon('Activity')}<span>وضعیت سرورها</span></h2></div><div class="machine-list">${initial?loading():state.machines.length?state.machines.slice(0,5).map(machineCard).join(''):empty('ماشینی وجود ندارد')}</div></article>
+        <article class="panel-card"><div class="panel-head"><h2 class="dashboard-card-title">${dashboardIcon('Activity')}<span>وضعیت سرورها</span></h2></div><div class="machine-list">${initial?loading():serverStatusCards()}</div></article>
       </div>
       <div class="traffic-rank-grid">${rankCard('node')}${rankCard('user')}</div>
       <div class="queue-grid"><article class="panel-card" id="queueStatusCard"></article><article class="panel-card" id="jobDetailsCard"></article></div>
@@ -269,10 +328,11 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     }));
   }
   async function loadOverview(){
-    if(!content.querySelector('.dashboard-grid')) renderOverview({managed_servers:0,online_nodes:0,nodes:0,connected_tunnels:0,tunnels:0,active_users:0},true);
-    const [overview,servers,machines,nodes]=await Promise.all([api('/overview'),api('/servers'),api('/machines'),api('/nodes')]);
+    if(!content.querySelector('.dashboard-grid')) renderOverview({},true);
+    refreshPresence();
+    const [overview,servers,machines]=await Promise.all([api('/overview'),api('/servers'),api('/machines')]);
     if(disposed||state.view!=='overview')return;
-    state.overview=overview.data;state.servers=servers.data;state.machines=machines.data;state.nodes=nodes.data;
+    state.overview=overview.data;state.servers=servers.data;state.machines=machines.data;
     renderOverview(state.overview);
     panelResourceWarmup=0;
     schedulePanelResources();
@@ -280,15 +340,15 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   }
   function renderPanelResources(resources,failed=false){
     const grid=content.querySelector('[data-panel-resource-grid]');if(!grid)return;
-    const metrics=[['cpu','CPU','microchip',resources?.cpu,null],['memory','رم','memory',resources?.memory?.percent,resources?.memory],['disk','دیسک پنل','hdd',resources?.disk?.percent,resources?.disk]];
+    const metrics=[['cpu','CPU','microchip',resources?.cpu,null],['memory','RAM','memory',resources?.memory?.percent,resources?.memory],['disk','Disk','hdd',resources?.disk?.percent,resources?.disk]];
     grid.innerHTML=metrics.map(([key,label,icon,percent,usage])=>{
       const known=typeof percent==='number'&&Number.isFinite(percent),value=known?Math.max(0,Math.min(100,percent)):0;
-      const text=known?faDigits(value.toFixed(1))+'٪':'—';
-      const detail=usage?`${bytes(usage.used)} / ${bytes(usage.total)}`:key==='cpu'?(known?'مصرف پردازنده':resources?'در انتظار نمونه':'در انتظار اطلاعات'):'اطلاعات در دسترس نیست';
-      return `<div class="panel-resource-item"><div class="panel-resource-ring ${!known?'is-unknown':value>=90?'high':value>=70?'medium':''}" ${known?`role="meter" aria-label="${label}" aria-valuenow="${value.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"`:`role="img" aria-label="${label}: اطلاعات در دسترس نیست"`}><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="50"/><circle class="ring-value" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${value} 100"/></svg><strong>${text}</strong></div><div class="panel-resource-label"><i class="fas fa-${icon}" aria-hidden="true"></i><span>${label}</span></div><small class="panel-resource-detail" dir="${usage?'ltr':'rtl'}">${escape(faDigits(detail))}</small></div>`;
+      const text=known?value.toFixed(1)+'%':'—';
+      const detail=usage?`${bytes(usage.used)} / ${bytes(usage.total)}`:key==='cpu'?(resources?.cores ? resources.cores + (resources.cores === 1 ? ' Core' : ' Cores') : resources ? '—' : 'در انتظار اطلاعات'):'اطلاعات در دسترس نیست';
+      return `<div class="panel-resource-item"><div class="panel-resource-ring ${!known?'is-unknown':value>=90?'high':value>=70?'medium':''}" ${known?`role="meter" aria-label="${label}" aria-valuenow="${value.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"`:`role="img" aria-label="${label}: اطلاعات در دسترس نیست"`}><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="50"/><circle class="ring-value" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${value} 100"/></svg><strong>${text}</strong></div><div class="panel-resource-label"><i class="fas fa-${icon}" aria-hidden="true"></i><span lang="en">${label}</span></div><small class="panel-resource-detail" dir="${usage || (key==='cpu' && resources?.cores)?'ltr':'rtl'}">${escape(detail)}</small></div>`;
     }).join('');
     const stamp=content.querySelector('[data-panel-resource-time]');
-    stamp.textContent=failed?'به‌روزرسانی نشد؛ مقادیر آخرین دریافت نمایش داده می‌شوند':resources?.sampled_at?'آخرین دریافت: '+new Date(resources.sampled_at*1000).toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'در حال دریافت اطلاعات';
+    stamp.textContent=failed?'به‌روزرسانی نشد؛ آخرین مقادیر نمایش داده می‌شوند':resources?.sampled_at?'آخرین به‌روزرسانی: '+new Date(resources.sampled_at*1000).toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'در حال دریافت اطلاعات';
   }
   function cancelPanelResources(){
     clearTimeout(panelResourceTimer);timers.delete(panelResourceTimer);panelResourceTimer=null;
@@ -312,10 +372,16 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   }
   const onPanelResourceVisibility=()=>{if(document.hidden)cancelPanelResources();else if(state.view==='overview')loadPanelResources();};
   document.addEventListener('visibilitychange',onPanelResourceVisibility);
+  function serviceBadge(type){
+    const labels = {v2ray:'V2Ray',wireguard:'WireGuard',anyconnect:'AnyConnect',openvpn:'OpenVPN',
+      ikev2:'L2TP / IKEv2',l2tp:'L2TP / IKEv2',outline:'Outline',smartdns:'Smart DNS'};
+    if(typeof type !== 'string' || !Object.hasOwn(labels, type)) return '';
+    return `<span class="plan-service-badge ${type}" dir="ltr">${labels[type]}</span>`;
+  }
   function rankCard(type) {
     const rank = rankState[type];
     return `<article class="panel-card traffic-rank-card" data-rank-card="${type}">
-      <div class="panel-head"><h2 class="dashboard-card-title">${dashboardIcon(type==='node'?'Network':'Users')}<span>${type==='node'?'رتبه‌بندی ترافیک نودها':'رتبه‌بندی ترافیک کاربران'}</span></h2>
+      <div class="panel-head"><h2 class="dashboard-card-title">${dashboardIcon(type==='node'?'Network':'Users')}<span>${type==='node'?'رتبه‌بندی ترافیک نودهای V2Ray':'رتبه‌بندی ترافیک کاربران'}</span></h2>
         <div class="rank-range"><select data-rank-range="${type}" aria-label="بازهٔ رتبه‌بندی ${type==='node'?'نودها':'کاربران'}">${[['today','امروز'],['last7days','۷ روز گذشته'],['last30days','۳۰ روز گذشته'],['custom','بازهٔ دلخواه']].map(([value,label])=>`<option value="${value}" ${rank.range===value?'selected':''}>${label}</option>`).join('')}</select>${dashboardIcon('Activity')}</div>
       </div>
       <div class="rank-dates" data-rank-dates="${type}" ${rank.range!=='custom'?'hidden':''}>${rankDateControl(type,'start','از تاریخ')}${rankDateControl(type,'end','تا تاریخ')}</div>
@@ -429,7 +495,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       if(disposed||state.view!=='overview'||!list.isConnected)return;
       rank.data=result.data;rank.period=result.period;hideRankTooltip();
       const maximum=Math.max(1,...rank.data.map(row=>Number(row.value)));
-      list.innerHTML=rank.data.length?rank.data.map((row,index)=>`<div class="rank-row" tabindex="0" data-rank-index="${index}"><div class="rank-row-top"><b class="rank-name" title="${escape(row.name)}" dir="auto">${escape(row.name)}</b><span class="rank-change ${row.change>=0?'traffic-up':'traffic-down'}" dir="ltr">${dashboardIcon(row.change>=0?'ArrowUp':'ArrowDown')}${faDigits(Math.abs(row.change))}٪</span></div><div class="rank-row-bottom"><div class="rank-bar"><span style="width:${Math.min(100,Number(row.value)/maximum*100)}%"></span></div><span class="rank-traffic" dir="ltr">${trafficGB(row.value)}</span></div></div>`).join(''):empty('مصرفی ثبت نشده است');
+      list.innerHTML=rank.data.length?rank.data.map((row,index)=>`<div class="rank-row" tabindex="0" data-rank-index="${index}"><div class="rank-row-top"><span class="rank-identity"><b class="rank-name" title="${escape(row.name)}" dir="auto">${escape(row.name)}</b>${type==='user'?serviceBadge(row.service_type):''}</span><span class="rank-change ${row.change>=0?'traffic-up':'traffic-down'}" dir="ltr">${dashboardIcon(row.change>=0?'ArrowUp':'ArrowDown')}${faDigits(Math.abs(row.change))}٪</span></div><div class="rank-row-bottom"><div class="rank-bar"><span style="width:${Math.min(100,Number(row.value)/maximum*100)}%"></span></div><span class="rank-traffic" dir="ltr">${trafficGB(row.value)}</span></div></div>`).join(''):empty('مصرفی ثبت نشده است');
       list.querySelectorAll('[data-rank-index]').forEach(item=>{
         const show=()=>showRankTooltip(item,rank.data[Number(item.dataset.rankIndex)],rank.period);
         item.onmouseenter=show;item.onfocus=show;item.onmouseleave=hideRankTooltip;item.onblur=hideRankTooltip;
@@ -499,7 +565,33 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   window.addEventListener('resize',hideRankTooltip);
 
   function stat(label,value,icon,view){const tag=view?'a':'article';return `<${tag} class="stat-card stat-icon-${icon}${view?' stat-link':''}"${view?` href="/admin/infrastructure/${view}" data-stat-go="${view}"`:''}><div class="stat-label"><i class="fas fa-${icon}" aria-hidden="true"></i> ${escape(label)}</div><div class="stat-value">${escape(faDigits(value))}</div></${tag}>`}
-  function machineCard(m){const cpu=Number(m.load_status?.cpu||0);return `<div class="machine-item"><div class="machine-top"><div class="entity"><span class="entity-icon"><i class="fas fa-server" aria-hidden="true"></i></span><div><b>${escape(m.name)}</b><small>تعداد نودهای متصل: <bdi dir="ltr">${Number(m.nodes_count||0).toLocaleString('fa-IR')}</bdi></small></div></div>${badge(m.online?'online':'offline')}</div><div class="machine-meta"><span>پردازنده<b>${cpu.toFixed(1)}%</b></span><span>آخرین اتصال<b>${timeAgo(m.last_seen_at)}</b></span></div><div class="meter"><span style="width:${Math.min(100,cpu)}%"></span></div></div>`}
+  function serverReport(server){
+    const m = server.machine;
+    const seen = Number(m?.last_seen_at);
+    const reported = Number.isFinite(seen) && seen > 0;
+    const online = m?.online ?? server.connection_status === 'online';
+    return {status:!reported ? 'not_seen' : online ? 'online' : 'offline', last:reported ? timeAgo(seen) : '—'};
+  }
+  function serverStatusCards(){
+    const machines = new Map(state.machines.map(m => [String(m.id), m]));
+    const rows = state.servers.map(server => {
+      const id = String(server.machine_id ?? server.machine?.id);
+      const machine = machines.get(id) ?? server.machine;
+      machines.delete(id);
+      return {...server, machine};
+    });
+    for(const machine of machines.values()) rows.push({name:machine.name, machine});
+    return rows.slice(0,5).map(machineCard).join('') || empty('سروری ثبت نشده است');
+  }
+  function machineCard(server){
+    const {status,last} = serverReport(server);
+    const raw = server.machine?.load_status?.cpu;
+    const cpu = status === 'online' && (typeof raw === 'number' || (typeof raw === 'string' && raw.trim()))
+      && Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : null;
+    return `<div class="machine-item"><div class="machine-top"><div class="entity"><span class="entity-icon"><i class="fas fa-server" aria-hidden="true"></i></span><div><b>${escape(server.name)}</b><small>تعداد نودهای متصل: <bdi dir="ltr">${Number(server.machine?.nodes_count || 0).toLocaleString('fa-IR')}</bdi></small></div></div>${badge(status)}</div>
+      <div class="machine-meta"><span>پردازنده<b dir="ltr">${cpu === null ? '—' : cpu.toFixed(1)+'%'}</b></span><span>آخرین اتصال<b>${last}</b></span></div>
+      <div class="meter"><span style="width:${Math.min(100,cpu ?? 0)}%"></span></div></div>`;
+  }
 
   function cancelServerRefresh(){if(serverPollTimer!==null){clearTimeout(serverPollTimer);timers.delete(serverPollTimer);serverPollTimer=null;}}
   function scheduleServerRefresh(){
@@ -548,9 +640,8 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   function recentServerCards(list) {
     if (!list.length) return empty('سروری ثبت نشده است');
     return `<div class="recent-server-list">${list.map(server => {
-      const connection = server.connection_status || 'not_seen';
-      const label = ({inactive:'غیرفعال',not_seen:'هنوز متصل نشده'})[connection];
-      return `<article class="recent-server-item"><header><div class="recent-server-name"><b>${escape(server.name)}</b><small dir="ltr">${escape(server.host)}</small></div>${badge(connection, label)}</header><footer><span>نودهای متصل: <b dir="ltr">${Number(server.machine?.nodes_count || 0).toLocaleString('fa-IR')}</b></span><small>${timeAgo(server.machine?.last_seen_at)}</small></footer></article>`;
+      const {status,last} = serverReport(server);
+      return `<article class="recent-server-item"><header><div class="recent-server-name"><b>${escape(server.name)}</b><small dir="ltr">${escape(server.host)}</small></div>${badge(status)}</header><footer><span>نودهای متصل: <b dir="ltr">${Number(server.machine?.nodes_count || 0).toLocaleString('fa-IR')}</b></span><small>${last}</small></footer></article>`;
     }).join('')}</div>`;
   }
   function entityCardLayout(markup, kind) {
@@ -573,6 +664,11 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     }
     const template = document.createElement('template');
     template.innerHTML = markup;
+    const message = template.content.querySelector('.entity-loading-cell .infra-table-feedback');
+    if (message && ['nodes','wireguard','anyconnect','openvpn','ipsec','outline','smartdns'].includes(kind)) {
+      message.classList.add('entity-mobile-card');
+      return message.outerHTML;
+    }
     const table = template.content.querySelector('table');
     if (!table) return markup;
     const labels = [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim());
@@ -580,7 +676,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     cards.className = 'entity-card-list';
     cards.dataset.mobileLayout = kind;
     const titleIndex = kind === 'nodes' ? 2 : 0;
-    const wideFields = {servers: [3, 4], nodes: [], plans: [5]};
+    const wideFields = {servers: [3, 4], nodes: [], plans: [5], anyconnect: [5], openvpn: [5]};
     table.querySelectorAll('tbody tr').forEach(row => {
       const card = document.createElement('article');
       card.className = 'entity-mobile-card';
@@ -637,7 +733,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     return cards.outerHTML;
   }
   function serverTable(list,actions=true){
-    if(!list.length)return empty('سروری ثبت نشده است');
+    if(!list.length)return window.SpeedboxVpnManagement.feedback();
     const markup = `<div class="table-wrap"><table><thead><tr><th>سرور</th><th>وضعیت</th><th>نودهای متصل</th><th>منابع</th><th>آخرین عملیات</th>${actions?'<th>عملیات</th>':''}</tr></thead><tbody>${list.map(s=>{
       const d=s.deployments?.[0],busy=['queued','running'].includes(d?.status)||s.status==='removing';
       const connection=s.connection_status||'not_seen';
@@ -655,7 +751,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
         const r=await api(`/servers/${id}`,{method:'DELETE',body:'{}'});
         if(watch.closed)return;
         if(!r.data?.id){openModal('نتیجهٔ حذف',`<p>${escape(r.message)}</p>`,options);await loadServers(true);return;}
-        openModal('حذف سرور','<p>در حال حذف سرور…</p>',options);
+        openModal('حذف سرور','<p dir="rtl">در حال حذف سرور ...</p>',options);
         const poll=async()=>{
           if(watch.closed||disposed)return;
           try{
@@ -693,21 +789,76 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       ${field('ssh_port','پورت SSH',server?.ssh_port||22,true,'number','ltr')}${field('ssh_user','کاربر SSH',server?.ssh_user||'root',true,'text','ltr')}
       <div class="field"><label>روش ورود</label><select name="auth_type" id="authType"><option value="password" ${server?.auth_type!=='key'?'selected':''}>رمز عبور</option><option value="key" ${server?.auth_type==='key'?'selected':''}>کلید خصوصی</option></select></div>
       <div class="field" id="passwordField"><label>رمز عبور</label><input name="password" type="password" autocomplete="new-password" placeholder="${server?'بدون تغییر':'رمز SSH'}"></div>
-      <div class="field full" id="keyField"><label>کلید خصوصی SSH</label><textarea name="private_key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
+      <div class="field full" id="keyField"><label>کلید خصوصی SSH</label><textarea class="infra-private" spellcheck="false" name="private_key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
       ${field('private_key_passphrase','رمز کلید خصوصی (اختیاری)','',false,'password')}
       ${field('host_fingerprint','اثر انگشت SSH (اختیاری)',server?.host_fingerprint||'',false,'text','ltr')}
     </div><div class="form-actions"><button class="button primary">${server?'ذخیره تغییرات':'ذخیره و نصب خودکار'}</button><button type="button" class="button secondary" data-close>انصراف</button></div></form>`,{kind:'server'});
-    const toggle=()=>{const key=scope.getElementById('authType').value==='key';scope.getElementById('keyField').style.display=key?'grid':'none';scope.getElementById('passwordField').style.display=key?'none':'grid'}; scope.getElementById('authType').onchange=toggle;toggle();
+    const inputs = scope.getElementById('serverForm').elements;
+    if (server) {
+      const field = server.auth_type === 'key' ? 'private_key' : 'password';
+      window.SpeedboxCopy.secret(inputs[field], 'server', server.id, field, toast);
+      if (server.has_passphrase) window.SpeedboxCopy.secret(inputs.private_key_passphrase, 'server', server.id, 'private_key_passphrase', toast);
+    }
+    const toggle=()=>{const key=scope.getElementById('authType').value==='key';inputs.private_key_passphrase.closest('.field').style.display=key?'grid':'none';scope.getElementById('keyField').style.display=key?'grid':'none';scope.getElementById('passwordField').style.display=key?'none':'grid'}; scope.getElementById('authType').onchange=toggle;toggle();
     scope.querySelector('[data-close]').onclick=closeModal;
     scope.getElementById('serverForm').onsubmit=async e=>{e.preventDefault();const body=Object.fromEntries(new FormData(e.target));try{const r=await api(server?`/servers/${server.id}`:'/servers',{method:server?'PUT':'POST',body:JSON.stringify(body)});toast(r.message);closeModal();await loadServers(true);}catch(err){toast(err.message,'error')}};
   }
   async function runDeployment(id,action){try{const r=await api(`/servers/${id}/deploy`,{method:'POST',body:JSON.stringify({action,kernel:'singbox'})});toast(r.message);await loadServers(true);}catch(e){toast(e.message,'error')}}
-  const deploymentActionLabel=action=>({sync_nodes:'اعمال تنظیمات نود',install:'نصب',upgrade:'ارتقا',repair:'نصب مجدد',restart:'راه‌اندازی مجدد هسته‌ها',check:'بررسی وضعیت',uninstall:'حذف کامل سرویس مدیریت نود',enable:'فعال‌سازی',disable:'غیرفعال‌سازی',sync:'همگام‌سازی',delete:'حذف',previous:'آخرین خطای ثبت‌شده',warp_prepare:'آماده‌سازی WARP',warp_test:'تست اتصال WARP'}[action]||action);
+  const deploymentActionLabel=action=>({sync_nodes:'اعمال تنظیمات نود',install:'نصب',upgrade:'ارتقا',repair:'نصب مجدد',restart:'راه‌اندازی مجدد هسته‌ها',check:'بررسی وضعیت',uninstall:'حذف کامل سرویس مدیریت نود',enable:'فعال‌سازی',disable:'غیرفعال‌سازی',sync:'همگام‌سازی',transfer:'انتقال سرویس',delete:'حذف',previous:'آخرین خطای ثبت‌شده',warp_prepare:'آماده‌سازی WARP',warp_test:'تست اتصال WARP'}[action]||action);
+  // Persian reports always start with the clock on the right, then the message.
+  // Keep technical runs in logical LTR order without inserting bidi marks into copied logs.
+  const logClock = /^([ \t]*\[?[0-9۰-۹٠-٩]{1,2}:[0-9۰-۹٠-٩]{2}(?::[0-9۰-۹٠-٩]{2}(?:[.,][0-9۰-۹٠-٩]+)?)?\]?)([ \t]+|$)/;
+  const hasPersianText = /[\u0620-\u063F\u0641-\u064A\u066E-\u06D3\u06FA-\u06FF]/;
+  const technicalRun = /\[[0-9a-fA-F:.]+\](?::[0-9]+)?|[A-Za-z0-9۰-۹٠-٩+\/#@_-][A-Za-z0-9۰-۹٠-٩_@.:+\/%#?&=~٫٬٪-]*(?:[ \t]+[A-Za-z0-9۰-۹٠-٩+\/#@_-][A-Za-z0-9۰-۹٠-٩_@.:+\/%#?&=~٫٬٪-]*)*/g;
+  function isolateLogText(message, text) {
+    let offset = 0;
+    for (const match of text.matchAll(technicalRun)) {
+      let token = match[0];
+      while (/[.:?]$/.test(token)) token = token.slice(0, -1);
+      if (!token) continue;
+      const run = document.createElement('bdi');
+      run.dir = 'ltr';
+      run.textContent = token;
+      message.append(text.slice(offset, match.index), run);
+      offset = match.index + token.length;
+    }
+    message.append(text.slice(offset));
+  }
+  function renderLog(log, text) {
+    const fragment = document.createDocumentFragment();
+    const lines = text.split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      if (index) fragment.append('\n');
+      const clock = line.match(logClock);
+      const body = clock ? line.slice(clock[0].length) : line;
+      const rtl = hasPersianText.test(body);
+      const row = document.createElement('span');
+      row.className = 'log-line';
+      row.dir = clock || rtl ? 'rtl' : 'ltr';
+      if (clock) {
+        const time = document.createElement('bdi');
+        time.dir = 'ltr';
+        time.className = 'log-clock';
+        time.textContent = clock[1];
+        row.append(time, clock[2]);
+      }
+      const message = document.createElement('bdi');
+      message.dir = rtl ? 'rtl' : 'ltr';
+      message.className = 'log-message';
+      if (rtl) isolateLogText(message, body);
+      else message.textContent = body;
+      row.append(message);
+      fragment.append(row);
+    }
+    log.classList.add('formatted-log');
+    log.replaceChildren(fragment);
+  }
   async function showDeployments(id, service){
     const path = service ? `/${service}/${id}/operations` : `/servers/${id}/deployments`;
     openModal('گزارش عملیات', '<div data-deployment-log aria-live="polite">'+loading()+'</div>');
     const revision=modalRevision, target=scope.querySelector('[data-deployment-log]');
     let hasSnapshot=false;
+    const renderedLogs = new WeakMap();
     const active=()=>!disposed&&!modalBackdrop.hidden&&revision===modalRevision&&target.isConnected;
     const poll=async()=>{
       if(!active())return;
@@ -722,14 +873,20 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
           if(!row){
             if(!target.querySelector('[data-deployment-id]'))target.replaceChildren();
             row=document.createElement('div');row.className='machine-item';row.dataset.deploymentId=Number(d.id);
-            row.innerHTML='<div data-deployment-summary></div><pre class="log-box" dir="auto" tabindex="0" aria-label="گزارش عملیات"></pre>';if(initial)target.appendChild(row);else target.prepend(row);
+            row.innerHTML='<div data-deployment-summary></div><pre class="log-box" dir="rtl" tabindex="0" aria-label="گزارش عملیات"></pre>';if(initial)target.appendChild(row);else target.prepend(row);
           }
-          row.querySelector('[data-deployment-summary]').innerHTML=`<div class="machine-top"><b>${escape(deploymentActionLabel(d.action))} · ${jobDate(d.created_at)}</b>${badge(d.status)}</div>${deploymentProgress(d)}`;
+          row.querySelector('[data-deployment-summary]').innerHTML=`<div class="machine-top"><b dir="rtl"><bdi>${escape(deploymentActionLabel(d.action))}</bdi> · <bdi dir="ltr">${jobDate(d.created_at)}</bdi></b>${badge(d.status)}</div>${deploymentProgress(d)}`;
           const log=row.querySelector('pre'),follow=log.scrollHeight-log.clientHeight-log.scrollTop<24;
-          const text=d.log||'بدون گزارش';if(log.textContent!==text){log.textContent=text;if(follow)log.scrollTop=log.scrollHeight;}
+          const checks=(d.dns_checks??[]).map(check=>`DNS ${check.domain} — ${check.ready?'روی مقصد تأیید شد':'هنوز روی مقصد تأیید نشده'}`);
+          const text=[d.log||'بدون گزارش',...checks].join('\n');
+          if (renderedLogs.get(log) === text) continue;
+          renderLog(log, text);
+          renderedLogs.set(log, text);
+          if (follow) log.scrollTop=log.scrollHeight;
         }
         if(initial)for(const row of target.querySelectorAll('[data-deployment-id]'))if(!data.some(d=>Number(d.id)===Number(row.dataset.deploymentId)))row.remove();
         if(data.some(d=>['queued','running'].includes(d.status)))later(poll,1500);
+        else if(data.some(d=>d.dns_checks?.some(check=>!check.ready)))later(poll,10000);
       }catch(error){
         if(!active()||error.name==='AbortError')return;
         target.dataset.error='دریافت گزارش قطع شد؛ تلاش مجدد…';later(poll,3000);
@@ -738,6 +895,8 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     await poll();
   }
 
+  const nodeHeaders = ['ترتیب','شماره نود','نود','نمایش','کاربران آنلاین','سرور مقصد','هسته','پورت','ترافیک مصرفی','عملیات'];
+  let nodeListState = 'loading';
   function cancelNodeRefresh(){if(nodePollTimer!==null){clearTimeout(nodePollTimer);timers.delete(nodePollTimer);nodePollTimer=null;}}
   function scheduleNodeRefresh(){
     cancelNodeRefresh();if(state.view!=='nodes')return;
@@ -749,16 +908,27 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     if(!background||!scope.getElementById('nodeSearch')){
       const query=scope.getElementById('nodeSearch')?.value||'';
       content.innerHTML=`<div class="toolbar entity-toolbar"><button class="button primary" id="addNode"><i class="fas fa-plus" aria-hidden="true"></i> ساخت نود</button><input class="search" id="nodeSearch" placeholder="جستجو"></div><article class="panel-card entity-list-shell"></article>`;
-      content.querySelector('.panel-card').innerHTML=loadingTable(['ترتیب','شماره نود','نود','نمایش','کاربران آنلاین','سرور مقصد','هسته','پورت','ترافیک مصرفی','عملیات'],'nodes');
+      nodeListState='loading';
       scope.getElementById('nodeSearch').value=query;
       scope.getElementById('addNode').disabled=true;
       scope.getElementById('addNode').onclick=()=>nodeForm();scope.getElementById('nodeSearch').oninput=renderNodeRows;
+      renderNodeRows();
     }
-    const results=background?[await api('/nodes')]:await Promise.all([api('/nodes'),api('/machines'),api('/groups'),api('/routes')]);
+    const full = !background || nodeListState !== 'ready';
+    let results;
+    try {
+      results = full ? await Promise.all([api('/nodes'),api('/machines'),api('/groups'),api('/routes')]) : [await api('/nodes')];
+    } catch (error) {
+      if(error.name === 'AbortError' || version !== nodeFetchVersion || state.view !== 'nodes' || disposed) return;
+      if(full){ nodeListState='error'; renderNodeRows(); }
+      scheduleNodeRefresh();
+      return;
+    }
     if(version!==nodeFetchVersion||state.view!=='nodes')return;
     state.nodes=results[0].data;state.kernelCapabilities=results[0].meta?.kernel_capabilities;
     nodeEditorDispose?.refreshOperatorStatus?.();
-    if(!background){state.machines=results[1].data;state.groups=results[2].data;state.routes=results[3].data;scope.getElementById('addNode').disabled=false;}
+    nodeListState='ready';
+    if(full){state.machines=results[1].data;state.groups=results[2].data;state.routes=results[3].data;scope.getElementById('addNode').disabled=false;}
     if(draggingNode===null){hideEntityTooltip();renderNodeRows();}scheduleNodeRefresh();
   }
   function nodeTraffic(node){
@@ -788,16 +958,19 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     return [labels, escape(notice)].filter(Boolean)
       .map(message => `<small class="operator-filter-state" dir="rtl">${message}</small>`).join('');
   }
-  function nodeTable(list){
-    if(!list.length)return empty('نودی ساخته نشده است');
-    const markup = `<div class="table-wrap"><table class="node-table"><thead><tr><th>ترتیب</th><th>شماره نود</th><th>نود</th><th>نمایش</th><th>کاربران آنلاین</th><th>سرور مقصد</th><th>هسته</th><th>پورت</th><th>ترافیک مصرفی</th><th>عملیات</th></tr></thead><tbody>${list.map(n=>{
+  function nodeTable(list, query){
+    if(nodeListState !== 'ready' || !list.length){
+      return entityCardLayout(window.SpeedboxVpnManagement.table(nodeHeaders, '', query,
+        nodeListState === 'ready' ? 'empty' : nodeListState, 'node-table'), 'nodes');
+    }
+    const markup = `<div class="table-wrap"><table class="node-table"><thead><tr>${nodeHeaders.map(label=>`<th>${label}</th>`).join('')}</tr></thead><tbody>${list.map(n=>{
       return `<tr data-node-row="${n.id}"><td><div class="node-order-controls"><button type="button" class="node-drag" draggable="true" data-drag-node="${n.id}" aria-label="جابه‌جایی نود" title="برای مرتب‌سازی بکشید"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="9" cy="5" r="1.6"/><circle cx="15" cy="5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/></svg></button><span><button type="button" data-node-move="${n.id}" data-step="-1" aria-label="یک ردیف بالاتر" ${state.nodes[0]?.id===n.id?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 15 12 9 18 15"/></svg></button><button type="button" data-node-move="${n.id}" data-step="1" aria-label="یک ردیف پایین‌تر" ${state.nodes.at(-1)?.id===n.id?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button></span></div></td><td><span class="node-number"><span class="node-id-badge"><bdi dir="ltr">${escape(n.id)}${n.parent_id?` <span class="node-parent-arrow" aria-hidden="true">→</span> ${escape(n.parent_id)}`:''}</bdi></span>${window.SpeedboxNodeEditor.protocolBadge(n.type)}</span></td><td><div class="entity node-identity"><div><div class="node-name-line">${nodeStatusDot(n)}<b>${escape(n.name)}</b></div><small dir="ltr">${escape(n.host)}</small>${nodeOperatorLabels(n)}</div></div></td><td><label class="switch-line ios"><input type="checkbox" data-node-show="${n.id}" aria-label="نمایش ${escape(n.name)} در سابسکرایب" ${n.show?'checked':''}></label></td><td><span dir="ltr">${Number(n.runtime?.online_users||0)}</span>${n.parent_id?'<small class="server-system">مشترک با نود اصلی</small>':''}</td><td>${escape(n.machine?.name||'—')}${n.parent_id?`<small class="server-system">نود اصلی: ${escape(n.parent_id)}</small>`:''}</td><td><span class="badge">${n.kernel==='xray'?'Xray':'Sing-box'}</span></td><td><span dir="ltr">${escape(n.port)}</span></td><td>${nodeTraffic(n)}</td><td><div class="actions"><button class="button entity-edit" data-node-edit="${n.id}">ویرایش</button><button class="button entity-copy" data-node-clone="${n.id}">کپی</button><button class="button entity-delete" data-node-delete="${n.id}">حذف</button></div></td></tr>`;
     }).join('')}</tbody></table></div>`;
     return entityCardLayout(markup, 'nodes');
   }
   function renderNodeRows(){
-    const q=(scope.getElementById('nodeSearch')?.value||'').toLowerCase();
-    updateEntityList(nodeTable(state.nodes.filter(n=>`${n.id} ${n.name} ${n.host} ${n.type} ${n.kernel} ${n.machine?.name}`.toLowerCase().includes(q))));bindNodeRows();
+    const q=(scope.getElementById('nodeSearch')?.value||'').trim().toLowerCase();
+    updateEntityList(nodeTable(state.nodes.filter(n=>`${n.id} ${n.name} ${n.host} ${n.type} ${n.kernel} ${n.machine?.name}`.toLowerCase().includes(q)),q));bindNodeRows();
   }
   async function saveNodeOrder(ids){
     if(nodeOrderSaving)return;
@@ -879,7 +1052,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   function bindNodeRows(){
     content.querySelectorAll('[data-node-edit]').forEach(b=>b.onclick=()=>nodeForm(state.nodes.find(n=>n.id==b.dataset.nodeEdit)));
     content.querySelectorAll('[data-node-clone]').forEach(b=>b.onclick=async()=>{try{const r=await api(`/nodes/${b.dataset.nodeClone}/clone`,{method:'POST'});toast(r.message);await loadNodes(true);}catch(e){if(e.name!=='AbortError')toast(e.message,'error');}});
-    content.querySelectorAll('[data-node-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('این نود حذف شود؟'))return;try{const r=await api(`/nodes/${b.dataset.nodeDelete}`,{method:'DELETE'});toast(r.message);await loadNodes(true);}catch(e){if(e.name!=='AbortError')toast(e.message,'error');}});
+    content.querySelectorAll('[data-node-delete]').forEach(button=>button.onclick=()=>deleteEntity('nodes',button.dataset.nodeDelete));
     content.querySelectorAll('[data-node-show]').forEach(input=>input.onchange=async()=>{const id=input.dataset.nodeShow,value=input.checked;input.disabled=true;try{const r=await api(`/nodes/${id}/flags`,{method:'PATCH',body:JSON.stringify({show:value})});const node=state.nodes.find(n=>n.id==id);if(node)node.show=value;toast(r.message);}catch(e){input.checked=!value;if(e.name!=='AbortError')toast(e.message,'error');}finally{input.disabled=false;}});
     content.querySelectorAll('[data-node-move]').forEach(b=>b.onclick=()=>{const index=state.nodes.findIndex(n=>n.id==b.dataset.nodeMove),step=Number(b.dataset.step),target=state.nodes[index+step];if(target)moveNode(b.dataset.nodeMove,target.id,step>0);});
     content.querySelectorAll('[data-drag-node]').forEach(handle=>{
@@ -930,19 +1103,25 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   function renderPlanRows(){
     const query=(scope.getElementById('planSearch')?.value||'').trim().toLowerCase();
     const list=state.plans.filter(p=>`${p.name} ${planTags(p).join(' ')} ${state.groups.find(g=>g.id==p.group_id)?.name||''}`.toLowerCase().includes(query));
-    updateEntityList(list.length?entityCardLayout(`<div class="table-wrap"><table class="plan-table"><thead><tr><th>نام پلن</th><th>گروه دسترسی</th><th>ترافیک پلن</th><th>محدودیت سرعت</th><th>محدودیت اتصال</th><th>بازنشانی ترافیک</th><th>عملیات</th></tr></thead><tbody>${list.map(p=>`<tr data-plan-row="${p.id}"><td><div class="plan-name-service"><b>${escape(p.name)}</b><span class="plan-service-badge ${['wireguard','anyconnect'].includes(p.service_type)?p.service_type:'v2ray'}" dir="ltr">${({wireguard:'WireGuard',anyconnect:'AnyConnect'}[p.service_type]||'V2Ray')}</span></div>${planUserStats(p)}</td><td>${escape(state.groups.find(g=>g.id==p.group_id)?.name||p.group_id||'—')}</td><td><span dir="ltr">${escape(p.transfer_enable)} GB</span></td><td>${Number(p.speed_limit)>0?`<span dir="ltr">${escape(p.speed_limit)} Mbps</span>`:'نامحدود'}</td><td>${Number(p.device_limit)>0?escape(p.device_limit):'نامحدود'}</td><td>${escape(trafficResetLabel(p.reset_traffic_method))}</td><td><div class="actions"><button class="button entity-edit" data-plan-edit="${p.id}">ویرایش</button><button class="button entity-delete" data-plan-delete="${p.id}">حذف</button></div></td></tr>`).join('')}</tbody></table></div>`, 'plans'):empty(query?'پلنی با این جستجو پیدا نشد':'پلنی تعریف نشده است'));
+    updateEntityList(list.length?entityCardLayout(`<div class="table-wrap"><table class="plan-table"><thead><tr><th>نام پلن</th><th>گروه دسترسی</th><th>ترافیک پلن</th><th>محدودیت سرعت</th><th>محدودیت اتصال</th><th>بازنشانی ترافیک</th><th>عملیات</th></tr></thead><tbody>${list.map(p=>`<tr data-plan-row="${p.id}"><td><div class="plan-name-service"><b>${escape(p.name)}</b>${serviceBadge(p.service_type || "v2ray")}</div>${planUserStats(p)}</td><td>${escape(state.groups.find(g=>g.id==p.group_id)?.name||p.group_id||'—')}</td><td><span dir="ltr">${p.service_type==='smartdns'?'نامحدود':`${escape(p.transfer_enable)} GB`}</span></td><td>${Number(p.speed_limit)>0?`<span dir="ltr">${escape(p.speed_limit)} Mbps</span>`:'نامحدود'}</td><td>${Number(p.device_limit)>0?escape(p.device_limit):'نامحدود'}</td><td>${escape(trafficResetLabel(p.reset_traffic_method))}</td><td><div class="actions"><button class="button entity-edit" data-plan-edit="${p.id}">ویرایش</button><button class="button entity-delete" data-plan-delete="${p.id}">حذف</button></div></td></tr>`).join('')}</tbody></table></div>`, 'plans'):window.SpeedboxVpnManagement.feedback());
     content.querySelectorAll('[data-plan-edit]').forEach(b=>b.onclick=()=>planForm(state.plans.find(p=>p.id==b.dataset.planEdit)));
     content.querySelectorAll('[data-plan-delete]').forEach(b=>b.onclick=()=>deletePlan(state.plans.find(p=>p.id==b.dataset.planDelete)));
   }
   async function planForm(plan=null){
-    let wg, ac;
+    let wg, ac, ov, sd, ol, ip;
     try {
-      [wg, ac] = (await Promise.all([api('/wireguard'), api('/anyconnect')])).map(response => response.data);
+      [wg, ac, ov, sd, ol, ip] = (await Promise.all([api('/wireguard'), api('/anyconnect'), api('/openvpn'), api('/smartdns'), api('/outline'), api('/ipsec')])).map(response => response.data);
     } catch (err) { toast(err.message, 'error'); return; }
+    const original = (plan?.country_ids || []).map(Number);
+    const selected = id => original.includes(Number(id)) ? 'selected' : '';
     openModal(plan?'ویرایش پلن':'ساخت پلن',`<form id="planForm"><div class="form-grid">
-      <div class="field plan-service-field"><label for="planService">نوع سرویس</label><select id="planService" name="service_type" ${plan?'disabled':''}><option value="v2ray">V2Ray</option><option value="wireguard" ${plan?.service_type==='wireguard'?'selected':''}>WireGuard</option><option value="anyconnect" ${plan?.service_type==='anyconnect'?'selected':''}>AnyConnect</option></select></div>
-      <div class="field" data-wg-plan-instance><label for="planWgInstance">سرویس WireGuard</label><select id="planWgInstance" name="wireguard_instance_id" ${plan?'disabled':''}><option value="">انتخاب</option>${wg.map(i=>`<option value="${i.id}" ${plan?.wireguard_instance_id==i.id?'selected':''} ${['deleting','delete_failed'].includes(i.status)?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
-      <div class="field" data-ac-plan-instance><label for="planAcInstance">سرور <bdi dir="ltr">AnyConnect</bdi></label><select id="planAcInstance" name="anyconnect_instance_id" ${plan?'disabled':''}><option value="">انتخاب</option>${ac.map(i=>`<option value="${i.id}" ${plan?.anyconnect_instance_id==i.id?'selected':''} ${i.status==='deleting'?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
+      <div class="field plan-service-field"><label for="planService">نوع سرویس</label><select id="planService" name="service_type" ${plan?'disabled':''}><option value="v2ray">V2Ray</option><option value="wireguard" ${plan?.service_type==='wireguard'?'selected':''}>WireGuard</option><option value="anyconnect" ${plan?.service_type==='anyconnect'?'selected':''}>AnyConnect</option><option value="openvpn" ${plan?.service_type==='openvpn'?'selected':''}>OpenVPN</option><option value="ikev2" ${plan?.service_type==='ikev2'?'selected':''}>L2TP / IKEv2</option>${plan?.service_type==='l2tp'?'<option value="l2tp" selected>L2TP / IKEv2</option>':''}<option value="outline" ${plan?.service_type==='outline'?'selected':''}>Outline</option><option value="smartdns" ${plan?.service_type==='smartdns'?'selected':''}>Smart DNS</option></select></div>
+      <div class="field" data-ipsec-plan-instance><label for="planIpsecInstance">سرویس IPsec</label><select id="planIpsecInstance" name="ipsec_instance_id" multiple data-country-list>${ip.map(i=>`<option value="${Number(i.id)}" data-protocols="${escape(i.protocols.join(','))}" ${selected(i.id)} ${['deleting','delete_failed'].includes(i.status)?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
+      <div class="field" data-outline-plan-instance><label for="planOutlineInstance">سرویس <bdi dir="ltr">Outline</bdi></label><select id="planOutlineInstance" name="outline_instance_id" multiple data-country-list>${ol.map(i=>`<option value="${i.id}" ${selected(i.id)} ${['deleting','delete_failed'].includes(i.status)?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
+      <div class="field" data-sdns-plan-instance><label for="planDnsInstance">سرویس <bdi dir="ltr">Smart DNS</bdi></label><select id="planDnsInstance" name="smart_dns_instance_id" ${plan?'disabled':''}><option value="">انتخاب</option>${sd.map(i=>`<option value="${i.id}" ${plan?.smart_dns_instance_id==i.id?'selected':''} ${['deleting','delete_failed'].includes(i.status)?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
+      <div class="field" data-ovpn-plan-instance><label for="planOvInstance">سرویس <bdi dir="ltr">OpenVPN</bdi></label><select id="planOvInstance" name="openvpn_instance_id" multiple data-country-list>${ov.map(i=>`<option value="${i.id}" ${selected(i.id)} ${i.status==='deleting'?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
+      <div class="field" data-wg-plan-instance><label for="planWgInstance">سرویس WireGuard</label><select id="planWgInstance" name="wireguard_instance_id" multiple data-country-list>${wg.map(i=>`<option value="${i.id}" ${selected(i.id)} ${['deleting','delete_failed'].includes(i.status)?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
+      <div class="field" data-ac-plan-instance><label for="planAcInstance">سرور <bdi dir="ltr">AnyConnect</bdi></label><select id="planAcInstance" name="anyconnect_instance_id" multiple data-country-list>${ac.map(i=>`<option value="${i.id}" ${selected(i.id)} ${i.status==='deleting'?'disabled':''}>${escape(i.name)}</option>`).join('')}</select></div>
       ${field('name','نام پلن',plan?.name||'',true)}
       ${field('tags','تگ‌های پلن',planTags(plan).join(', '))}
       <div class="field"><label for="planGroup">گروه دسترسی</label><select id="planGroup" name="group_id" required><option value="" disabled ${!plan?.group_id?'selected':''}>انتخاب گروه دسترسی</option>${state.groups.map(g=>`<option value="${g.id}" ${plan?.group_id==g.id?'selected':''}>${escape(g.name)}</option>`).join('')}</select></div>
@@ -950,15 +1129,41 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       ${field('speed_limit','محدودیت سرعت (Mbps)',plan?.speed_limit??'',false,'number','ltr')}
       ${field('device_limit','محدودیت اتصال (تعداد IP)',plan?.device_limit??'',false,'number','ltr')}
       ${field('capacity_limit','محدودیت ظرفیت',plan?.capacity_limit??'',false,'number','ltr')}
-      <div class="field"><label for="planReset">روش بازنشانی ترافیک</label><select id="planReset" name="reset_traffic_method">${trafficResetOptions.map(([value,label])=>`<option value="${value}" ${String(plan?.reset_traffic_method??'')===value?'selected':''}>${label}</option>`).join('')}</select></div>
+      <div class="field plan-reset-field"><label for="planReset">روش بازنشانی ترافیک</label><select id="planReset" name="reset_traffic_method">${trafficResetOptions.map(([value,label])=>`<option value="${value}" ${String(plan?.reset_traffic_method??'')===value?'selected':''}>${label}</option>`).join('')}</select></div>
       <p class="plan-form-hint">ظرفیت، سقف تعداد کاربران فعال این پلن است؛ خالی یعنی نامحدود و صفر یعنی توقف ساخت کاربر جدید.</p>
-      ${plan?'<div class="switch-field full"><span>اعمال تغییرات روی کاربران فعلی</span><label class="switch-line ios"><input type="checkbox" name="force_update" aria-label="اعمال تغییرات روی کاربران فعلی"></label></div><p class="plan-form-hint">فقط گزینه‌های تغییرکردهٔ گروه دسترسی، ترافیک، محدودیت سرعت و اتصال روی کاربران این پلن اعمال می‌شوند. محدودیت اختصاصی تعرفه، مصرف و تاریخ انقضا حفظ می‌شود.</p>':''}
+      <p class="plan-form-hint" data-sdns-plan-note hidden>ترافیک سرویس نامحدود است و هر اشتراک برای یک کاربر است.</p>
+      ${plan?'<div class="switch-field full"><span>اعمال تغییرات روی کاربران فعلی</span><label class="switch-line ios"><input type="checkbox" name="force_update" aria-label="اعمال تغییرات روی کاربران فعلی"></label></div><p class="plan-form-hint">فقط گزینه‌های تغییرکردهٔ سرویس، گروه دسترسی، ترافیک، محدودیت سرعت و اتصال روی کاربران این پلن اعمال می‌شوند. محدودیت اختصاصی تعرفه، مصرف و تاریخ انقضا حفظ می‌شود.</p>':''}
       </div><div class="form-actions"><button class="button primary" type="submit">ذخیره پلن</button></div></form>`,{kind:'plan'});
     const form=scope.getElementById('planForm');
     const adjustService = () => {
       const type = form.elements.service_type.value;
+      form.dataset.planService = type;
       const wireguard = type === 'wireguard';
       const anyconnect = type === 'anyconnect';
+      const openvpn = type === 'openvpn';
+      const ipsec = type === 'ikev2' || type === 'l2tp';
+      const gateway = form.elements.ipsec_instance_id;
+      form.querySelector('[data-ipsec-plan-instance]').hidden = !ipsec;
+      gateway.required = ipsec;
+      for (const option of gateway.options) {
+        if (option.value) option.hidden = !['ikev2', 'l2tp'].every(protocol => option.dataset.protocols.split(',').includes(protocol));
+      }
+      for (const option of gateway.options) if (option.hidden) option.selected = false;
+      gateway.dispatchEvent(new Event('speedbox:select-refresh'));
+      const outline = type === 'outline';
+      const smartDns = type === 'smartdns';
+      form.querySelector('[data-outline-plan-instance]').hidden = !outline;
+      form.elements.outline_instance_id.required = outline;
+      form.querySelector('[data-sdns-plan-instance]').hidden = !smartDns;
+      form.querySelector('[data-sdns-plan-note]').hidden = !smartDns;
+      form.elements.smart_dns_instance_id.required = smartDns;
+      for (const field of ['transfer_enable','speed_limit','device_limit','reset_traffic_method']) {
+        form.elements[field].closest('.field').hidden = smartDns || (outline && field === 'speed_limit');
+        form.elements[field].disabled = smartDns || (outline && field === 'speed_limit');
+      }
+      form.elements.transfer_enable.required = !smartDns;
+      form.querySelector('[data-ovpn-plan-instance]').hidden = !openvpn;
+      form.elements.openvpn_instance_id.required = openvpn;
       form.querySelector('[data-wg-plan-instance]').hidden = !wireguard;
       form.querySelector('[data-ac-plan-instance]').hidden = !anyconnect;
       form.elements.wireguard_instance_id.required = wireguard;
@@ -966,8 +1171,8 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       form.elements.group_id.closest('.field').hidden = type !== 'v2ray';
       form.elements.group_id.required = type === 'v2ray';
       form.elements.device_limit.closest('.field').querySelector('label').textContent =
-        wireguard ? 'تعداد پروفایل دستگاه (۱ تا ۱۶)' : (anyconnect ? 'محدودیت اتصال هم‌زمان' : 'محدودیت اتصال (تعداد IP)');
-      if (wireguard && !form.elements.device_limit.value) form.elements.device_limit.value = 1;
+        wireguard || openvpn || outline ? 'تعداد پروفایل دستگاه (۱ تا ۱۶)' : (anyconnect || ipsec ? 'محدودیت اتصال هم‌زمان' : 'محدودیت اتصال (تعداد IP)');
+      if ((wireguard || openvpn || outline) && !form.elements.device_limit.value) form.elements.device_limit.value = 1;
     };
     form.elements.service_type.onchange=adjustService;adjustService();
     for(const key of ['transfer_enable','speed_limit','device_limit','capacity_limit'])form.elements[key].min='0';
@@ -976,9 +1181,23 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       e.preventDefault();const body=Object.fromEntries(new FormData(form));
       body.service_type=plan?.service_type||body.service_type||'v2ray';
       body.wireguard_instance_id = body.service_type === 'wireguard' ? plan?.wireguard_instance_id || Number(body.wireguard_instance_id) || null : null;
+      body.openvpn_instance_id = body.service_type === 'openvpn' ? plan?.openvpn_instance_id || Number(body.openvpn_instance_id) || null : null;
       body.anyconnect_instance_id = body.service_type === 'anyconnect' ? plan?.anyconnect_instance_id || Number(body.anyconnect_instance_id) || null : null;
       body.group_id=Number(body.group_id);body.transfer_enable=Number(body.transfer_enable);
       for(const key of ['speed_limit','device_limit','capacity_limit','reset_traffic_method'])body[key]=body[key]===''?null:Number(body[key]);
+      body.ipsec_instance_id = ['ikev2', 'l2tp'].includes(body.service_type)
+        ? plan?.ipsec_instance_id || Number(body.ipsec_instance_id) || null : null;
+      body.outline_instance_id = body.service_type === 'outline' ? plan?.outline_instance_id || Number(body.outline_instance_id) || null : null;
+      const countryField = form.querySelector('[data-country-list]:required');
+      if (countryField) {
+        if (!countryField.selectedOptions.length) return;
+        body.country_ids = Array.from(countryField.selectedOptions, option => Number(option.value));
+        body[countryField.name] = body.country_ids[0];
+        if (plan) body.original_country_ids = original;
+      }
+      if (body.service_type === 'outline') body.speed_limit = null;
+      body.smart_dns_instance_id = body.service_type === 'smartdns' ? plan?.smart_dns_instance_id || Number(body.smart_dns_instance_id) || null : null;
+      if (body.service_type === 'smartdns') Object.assign(body, { transfer_enable: 0, speed_limit: null, device_limit: 1, reset_traffic_method: 2 });
       body.tags=[...new Set(body.tags.split(/[,،\n]/).map(tag=>tag.trim()).filter(Boolean))];
       body.force_update=!!form.elements.force_update?.checked;
       try{const r=await api(plan?`/plans/${plan.id}`:'/plans',{method:plan?'PUT':'POST',body:JSON.stringify(body)});toast(r.message);closeModal();await loadPlans(true);}catch(err){if(err.name!=='AbortError')toast(err.message,'error');}
@@ -995,7 +1214,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     if(disposed||state.view!=='routing')return;
     state.groups=groups.data;state.routes=routes.data;const restore=saveListPosition(content);content.innerHTML=`<div class="two-columns"><article class="panel-card"><div class="panel-head"><div><h2>گروه‌های دسترسی</h2></div><button class="button primary routing-create" id="addGroup"><i class="fas fa-plus" aria-hidden="true"></i> گروه جدید</button></div>${simpleList(state.groups,'group')}</article><article class="panel-card"><div class="panel-head"><div><h2>قوانین مسیریابی</h2></div><button class="button primary routing-create" id="addRoute"><i class="fas fa-plus" aria-hidden="true"></i> قانون جدید</button></div>${simpleList(state.routes,'route')}</article></div>`;bindRouting();restore()
   }
-  function simpleList(list,type){if(!list.length)return empty(type==='group'?'گروهی وجود ندارد':'قانونی وجود ندارد');return `<div class="machine-list">${list.map(x=>`<div class="machine-item"><div class="machine-top"><div><b>${escape(type==='group'?x.name:x.remarks)}</b>${type==='route'?`<small style="display:block;color:var(--muted)">${escape(({block:'مسدودسازی',direct:'اتصال مستقیم',dns:'DNS',proxy:'پروکسی'})[x.action]||x.action)} · ${escape(JSON.stringify(x.match))}</small>`:''}</div><div class="actions"><button class="button entity-edit" data-${type}-edit="${x.id}">ویرایش</button><button class="button entity-delete" data-${type}-delete="${x.id}">حذف</button></div></div></div>`).join('')}</div>`}
+  function simpleList(list,type){if(!list.length)return window.SpeedboxVpnManagement.feedback();return `<div class="machine-list">${list.map(x=>`<div class="machine-item"><div class="machine-top"><div><b>${escape(type==='group'?x.name:x.remarks)}</b>${type==='route'?`<small style="display:block;color:var(--muted)">${escape(({block:'مسدودسازی',direct:'اتصال مستقیم',dns:'DNS',proxy:'پروکسی'})[x.action]||x.action)} · ${escape(JSON.stringify(x.match))}</small>`:''}</div><div class="actions"><button class="button entity-edit" data-${type}-edit="${x.id}">ویرایش</button><button class="button entity-delete" data-${type}-delete="${x.id}">حذف</button></div></div></div>`).join('')}</div>`}
   function bindRouting(){scope.getElementById('addGroup').onclick=()=>groupForm();scope.getElementById('addRoute').onclick=()=>routeForm();content.querySelectorAll('[data-group-edit]').forEach(b=>b.onclick=()=>groupForm(state.groups.find(x=>x.id==b.dataset.groupEdit)));content.querySelectorAll('[data-route-edit]').forEach(b=>b.onclick=()=>routeForm(state.routes.find(x=>x.id==b.dataset.routeEdit)));content.querySelectorAll('[data-group-delete]').forEach(b=>b.onclick=()=>deleteEntity('groups',b.dataset.groupDelete));content.querySelectorAll('[data-route-delete]').forEach(b=>b.onclick=()=>deleteEntity('routes',b.dataset.routeDelete))}
   function groupForm(x=null){openModal(x?'ویرایش گروه دسترسی':'گروه دسترسی جدید',`<form id="smallForm">${field('name','نام گروه',x?.name||'',true)}<div class="form-actions"><button class="button primary">ذخیره</button></div></form>`,{kind:'group'});smallSubmit('groups',x)}
   function routeForm(x=null){
@@ -1017,7 +1236,30 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     }
     try{const r=await api(`/${kind}${x?`/${x.id}`:''}`,{method:x?'PUT':'POST',body:JSON.stringify(body)});toast(r.message);closeModal();loadRouting()}catch(err){if(err.name!=='AbortError')toast(err.message,'error')}
   };}
-  async function deleteEntity(kind,id){if(!confirm('این مورد حذف شود؟'))return;try{const r=await api(`/${kind}/${id}`,{method:'DELETE'});toast(r.message);loadRouting()}catch(e){toast(e.message,'error')}}
+  function deleteEntity(kind,id){
+    const item=state[kind]?.find(row=>String(row.id)===String(id));
+    const label={nodes:'نود',groups:'گروه دسترسی',routes:'قانون مسیریابی'}[kind];
+    if(!item||!label)return;
+    const name=kind==='routes'?item.remarks:item.name;
+    openModal('حذف '+label,`<p class="server-delete-description">${label} «${escape(name||id)}» حذف شود؟</p>
+      <div class="form-actions"><button type="button" class="button server-delete-confirm" data-confirm-entity-delete>حذف</button></div>`,
+      {kind:'server-delete'});
+    const confirmButton=scope.querySelector('[data-confirm-entity-delete]');
+    confirmButton.onclick=async()=>{
+      if(confirmButton.disabled||!confirmButton.isConnected||modalBackdrop.hidden)return;
+      confirmButton.disabled=true;
+      try{
+        const result=await api(`/${kind}/${id}`,{method:'DELETE'});
+        toast(result.message);
+        if(confirmButton.isConnected)closeModal();
+        if(kind==='nodes')await loadNodes(true);
+        else await loadRouting();
+      }catch(error){
+        if(error.name!=='AbortError')toast(error.message,'error');
+      }finally{confirmButton.disabled=false;}
+    };
+    confirmButton.parentElement.querySelector('[data-close]').focus({preventScroll:true});
+  }
 
 
   const configurationViews = {'site-settings':'general','security-settings':'general','subscription-settings':'subscribe','server-settings':'server',settings:'server','subscription-templates':'templates'};
@@ -1174,11 +1416,19 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
         }else if(color){label.innerHTML=window.SpeedboxNodeEditor.protocolBadge(select.value);}
         trigger.disabled=select.disabled;
         menu.replaceChildren();
-        [...select.options].forEach(option=>{
+        const options = [...select.options].filter(option => !option.hidden);
+        options.forEach(option=>{
           const button=document.createElement('button'); button.type='button'; button.role='option';
           button.setAttribute(invoiceScope,'');
           button.className='invoice-custom-select__option'+(option.selected?' is-selected':'');
           button.textContent=option.textContent; button.disabled=option.disabled;
+          if (select.multiple && option.selected) {
+            const check=document.createElement('i');
+            check.className='fas fa-check';
+            check.setAttribute('aria-hidden','true');
+            check.style.marginInlineEnd='8px';
+            button.prepend(check);
+          }
           if(protocolPicker){
             button.style.setProperty('--protocol-color',option.dataset.color||'#555');
             button.style.setProperty('--protocol-ink',['trojan','tuic','mieru'].includes(option.value)?'#101010':'#fff');
@@ -1189,7 +1439,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
             if(select.multiple)option.selected=!option.selected; else select.value=option.value;
             select.dispatchEvent(new Event('change',{bubbles:true}));
             if(!select.multiple)closeSelect(wrap);
-            else menu.children[[...select.options].indexOf(option)]?.focus({preventScroll:true});
+            else menu.children[options.indexOf(option)]?.focus({preventScroll:true});
           }; menu.appendChild(button);
         });
         if(select.hasAttribute('data-allow-custom')){
@@ -1213,7 +1463,8 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
         if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeSelect(wrap);trigger.focus({preventScroll:true});}
       };
       select.addEventListener('change',update);
-      select.addEventListener('invalid',()=>{if(!mobileMedia.matches || select.hasAttribute('data-allow-custom'))trigger.focus({preventScroll:true});wrap.classList.add('is-invalid');});
+      select.addEventListener('speedbox:select-refresh',update);
+      select.addEventListener('invalid',()=>{if(!mobileMedia.matches || select.multiple || select.hasAttribute('data-allow-custom'))trigger.focus({preventScroll:true});wrap.classList.add('is-invalid');});
       wrap.append(trigger,menu);
       update();
     });
@@ -1223,7 +1474,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   function updateNativeSelects(){
     scope.querySelectorAll('.infrastructure-native-select').forEach(select=>{
       const trigger=select.parentElement.querySelector('.invoice-custom-select__trigger');
-      if(mobileMedia.matches && !select.hasAttribute('data-allow-custom')){
+      if(mobileMedia.matches && !select.multiple && !select.hasAttribute('data-allow-custom')){
         select.removeAttribute('aria-hidden');select.removeAttribute('tabindex');
         trigger?.setAttribute('aria-hidden','true');if(trigger)trigger.tabIndex=-1;
         if(select.parentElement.classList.contains('is-open'))closeSelect(select.parentElement);
@@ -1232,7 +1483,6 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
         trigger?.removeAttribute('aria-hidden');trigger?.removeAttribute('tabindex');
       }
     });
-    if(mobileMedia.matches)closeAllSelects();
   }
   mobileMedia.addEventListener('change',updateNativeSelects);
   function updateEntityLayout() {
@@ -1242,7 +1492,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
     if (state.view === 'servers') renderServerRows();
     else if (state.view === 'nodes' && draggingNode === null) renderNodeRows();
     else if (state.view === 'plans') renderPlanRows();
-    else if (['wireguard', 'anyconnect'].includes(state.view)) tunnelSession?.redraw?.();
+    else if (['wireguard', 'anyconnect', 'openvpn', 'ipsec', 'outline', 'smartdns'].includes(state.view)) tunnelSession?.redraw?.();
   }
   mobileMedia.addEventListener('change',updateEntityLayout);
   function closeSelect(wrap){wrap.classList.remove('is-open');wrap.querySelector('[role=listbox]').hidden=true;wrap.querySelector('.invoice-custom-select__trigger').setAttribute('aria-expanded','false');}
@@ -1260,6 +1510,7 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   }
   function showView(view) {
     if (disposed) return;
+    stopPresence();
     cancelPanelResources();
     const selected = titles[view] ? view : 'overview';
     if(selected!==state.view)nodeTouchCleanup?.();
@@ -1279,6 +1530,10 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
   return {
     showView,
     dispose() {
+      stopPresence();
+      document.removeEventListener('visibilitychange', onPresenceVisibility);
+      window.removeEventListener('focus', refreshPresence);
+      window.SpeedboxCopy?.reset();
       cancelPanelResources();document.removeEventListener('visibilitychange',onPanelResourceVisibility);
       nodeTouchCleanup?.();
       closeRankCalendar();
@@ -1294,6 +1549,15 @@ window.SpeedboxInfrastructure = { mount(root, { router, notify, view = 'overview
       overlay.remove(); document.body.style.overflow='';
     }
   };
+}, formatBytes(value) {
+  const units = ['B','KB','MB','GB','TB'];
+  let amount = Number(value || 0);
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit++;
+  }
+  return `${amount.toFixed(unit ? 1 : 0)} ${units[unit]}`;
 }};
 
 

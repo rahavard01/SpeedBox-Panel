@@ -36,7 +36,7 @@ final class PartnerAccountOperationsController extends Controller
             $email = $name.'@'.$domain;
             $conflicts = DB::table('panel_users')->whereRaw('LOWER(TRIM(code)) = ?', [$name])->exists()
                 || DB::table('v2_user')->whereRaw('LOWER(email) = ?', [strtolower($email)])->exists();
-            if (strlen($email) > 64 || $conflicts) {
+            if (strlen($email) > 64 || $conflicts || \App\Services\UserBot\BotUsername::held($email)) {
                 throw ValidationException::withMessages(['username' => 'این نام کاربری قابل استفاده نیست.']);
             }
             try {

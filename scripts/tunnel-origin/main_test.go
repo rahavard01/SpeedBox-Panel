@@ -387,6 +387,21 @@ func TestUDPRealOriginBidirectionalPayloadAndReplayProtection(t *testing.T) {
 	if string(b[:n]) != f.original+":"+string(payload) {
 		t.Fatalf("UDP origin/data lost: %q", b[:n])
 	}
+	for _, s := range []*server{f.ingress, f.egress} {
+		s.mu.Lock()
+		count, capacity := len(s.flows), -1
+		for _, flow := range s.flows {
+			capacity = cap(flow.queue)
+		}
+		s.mu.Unlock()
+		want := 0
+		if s == f.egress {
+			want = 64
+		}
+		if count != 1 || capacity != want {
+			t.Fatalf("%s: got %d flows, queue capacity %d, want one flow with capacity %d", s.cfg.Role, count, capacity, want)
+		}
+	}
 	var id [16]byte
 	rand.Read(id[:])
 	d := datagram{kind: 0, id: id, seq: 1, target: f.port, source: netip.MustParseAddrPort("203.0.113.8:32123"), data: payload}

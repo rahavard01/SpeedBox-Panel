@@ -248,6 +248,17 @@ while IFS= read -r path; do
   MIGRATIONS+=("--path=$path")
 done <<< "$MIGRATION_FILES"
 
+# The incoming release owns its prerequisites. Check them before touching services or the database.
+if git cat-file -e "$TARGET:scripts/smartdns/runtime-prerequisites.sh" 2>/dev/null; then
+  step 'Checking target panel runtime prerequisites'
+  (
+    prereq=$(mktemp)
+    trap 'rm -f -- "$prereq"' EXIT
+    git show "$TARGET:scripts/smartdns/runtime-prerequisites.sh" > "$prereq"
+    bash "$prereq" panel
+  ) || fail 'Target panel runtime prerequisites failed; retry after correcting the reported error.'
+fi
+
 if [[ "$OLD" = "$TARGET" && "${#MIGRATIONS[@]}" = 0 ]]; then
   printf 'Already updated: %s\n' "$TARGET"
   exit 0
@@ -449,5 +460,8 @@ systemctl start "$QUEUE_SERVICE"
 systemctl is-active --quiet "$QUEUE_SERVICE"
 [[ "$(git rev-parse HEAD)" = "$TARGET" ]]
 SUCCESS=1
+if [[ -f app/Jobs/RefreshSmartDnsKnowledge.php ]]; then
+  run_php artisan smartdns:refresh-knowledge --enqueue || printf 'Knowledge refresh will retry on the panel schedule.\n' >&2
+fi
 retain_latest_backup
 printf 'UPDATE FINISHED\nCommit: %s\nBackup: %s\n' "$TARGET" "$BACKUP"

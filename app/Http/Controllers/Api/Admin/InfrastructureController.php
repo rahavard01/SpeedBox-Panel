@@ -2,12 +2,21 @@
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Services\VpnCountries;
+
 use App\Http\Controllers\Controller;
 use App\Jobs\DeployManagedServer;
 use App\Jobs\UninstallManagedServer;
 use App\Support\InfrastructureNodeRules;
 use App\Models\ManagedServer;
+use App\Models\AnyConnectInstance;
+use App\Models\IpsecInstance;
+use App\Models\OpenVpnInstance;
+use App\Models\OutlineInstance;
+use App\Models\SmartDnsInstance;
+use App\Models\WireGuardInstance;
 use App\Models\ProxyServer;
+use App\Services\NodeCertificateEditor;
 use App\Models\ServerDeployment;
 use App\Models\ServerGroup;
 use App\Models\ServerMachine;
@@ -33,6 +42,16 @@ class InfrastructureController extends Controller
     {
         $resources = app(\App\Services\PanelHostResources::class)->snapshot();
         if ($request->boolean('resources_only')) return response()->json(['data' => ['resources' => $resources]]);
+        // Count instances, independent of their nodes, countries, profiles and protocols.
+        $instances = null;
+        foreach ([WireGuardInstance::class, AnyConnectInstance::class, OpenVpnInstance::class,
+            IpsecInstance::class, OutlineInstance::class, SmartDnsInstance::class] as $model) {
+            $query = $model::query()->select(['enabled', 'status'])->toBase();
+            $instances = $instances ? $instances->unionAll($query) : $query;
+        }
+        $services = DB::query()->fromSub($instances, 'instances')
+            ->selectRaw('COUNT(*) AS total, COUNT(CASE WHEN enabled = ? AND status = ? THEN 1 END) AS active', [1, 'ready'])
+            ->first();
         $machines = ServerMachine::withCount('nodes')->get();
         $nodes = ProxyServer::with('parent')->get();
         $tunnels = ServerTunnel::where('status', '!=', 'deleted')->get(['id', 'status']);
@@ -45,7 +64,9 @@ class InfrastructureController extends Controller
             'online_nodes' => $nodes->filter(fn ($node) => $this->nodeControl->stateFor($node, [])['online'])->count(),
             'tunnels' => $tunnels->count(),
             'connected_tunnels' => $tunnels->where('status', 'connected')->count(),
-            'active_users' => DB::table('v2_user')->where('banned', 0)->whereRaw('(u + d) < transfer_enable')->tap(fn ($query) => \App\Services\SubscriptionValidity::whereUnexpired($query))->count(),
+            'services' => (int) $services->total,
+            'active_services' => (int) $services->active,
+            'active_users' => DB::table('v2_user')->where('banned', 0)->where(fn ($q) => $q->where('v2_user.service_type', 'smartdns')->orWhereRaw('(u + d) < transfer_enable'))->tap(fn ($query) => \App\Services\SubscriptionValidity::whereUnexpired($query))->count(),
             'traffic' => ['upload' => (int) $nodes->sum('u'), 'download' => (int) $nodes->sum('d')],
         ]]);
     }
@@ -54,6 +75,7 @@ class InfrastructureController extends Controller
     {
         $servers = ManagedServer::with(['machine' => fn ($q) => $q->withCount('nodes'), 'deployments' => fn ($query) => $query->whereIn('id', ServerDeployment::selectRaw('MAX(id)')->groupBy('managed_server_id'))])
             ->latest()->get()->map(function ($server) {
+                $server->has_passphrase = $server->auth_type === 'key' && (bool) $server->getRawOriginal('private_key_passphrase');
                 $server->connection_status = !$server->machine?->is_active ? 'inactive' : (!$server->machine?->last_seen_at ? 'not_seen' : ($server->machine->last_seen_at >= time() - 300 ? 'online' : 'offline'));
                 return $server;
             });
@@ -116,6 +138,22 @@ class InfrastructureController extends Controller
             if (\Illuminate\Support\Facades\Schema::hasTable('speedbox_anyconnect_instances')) {
                 abort_if(\App\Models\AnyConnectInstance::where('managed_server_id', $server->id)
                     ->orWhere('ingress_server_id', $server->id)->exists(), 422, 'ابتدا سرویس AnyConnect وابسته به این سرور را حذف کنید.');
+            }
+            if (\Illuminate\Support\Facades\Schema::hasTable('speedbox_ipsec_instances')) {
+                abort_if(\App\Models\IpsecInstance::where('managed_server_id', $server->id)->exists(), 422,
+                    'ابتدا سرویس IPsec وابسته به این سرور را حذف کنید.');
+            }
+            if (\Illuminate\Support\Facades\Schema::hasTable('speedbox_outline_instances')) {
+                abort_if(\App\Models\OutlineInstance::where('managed_server_id', $server->id)->exists(), 422,
+                    'ابتدا سرویس Outline وابسته به این سرور را حذف کنید.');
+            }
+            if (\Illuminate\Support\Facades\Schema::hasTable('speedbox_smart_dns_instances')) {
+                abort_if(\App\Models\SmartDnsInstance::where('managed_server_id', $server->id)->exists(), 422,
+                    'ابتدا سرویس Smart DNS وابسته به این سرور را حذف کنید.');
+            }
+            if (\Illuminate\Support\Facades\Schema::hasTable('speedbox_openvpn_nodes')) {
+                abort_if(\App\Models\OpenVpnNode::where('managed_server_id',$server->id)->orWhere('ingress_server_id',$server->id)->exists(),
+                    422,'ابتدا این سرور را از مقصدهای OpenVPN خارج کنید.');
             }
             \App\Services\TunnelManager::protectServer($server->id, true);
             abort_if($server->machine?->managedServers()->where('id', '!=', $server->id)->exists(), 422, 'این ماشین با سرور دیگری مشترک است؛ ابتدا ارتباط مشترک را اصلاح کنید.');
@@ -207,17 +245,17 @@ class InfrastructureController extends Controller
                 'shared' => (int) $trafficNode->id !== (int) $node->id,
                 'source_name' => $trafficNode->name,
             ];
-            return $node;
+            return NodeCertificateEditor::present($node);
         });
         return response()->json(['data' => $nodes, 'meta' => ['kernel_capabilities' => \App\Support\NodeKernelCapabilities::definition()]]);
     }
 
     public function storeNode(Request $request): JsonResponse
     {
-        $data = $this->validateNode($request);
+        $data = NodeCertificateEditor::restore($this->validateNode($request));
         $data['sort'] ??= ((int) ProxyServer::max('sort')) + 1;
         $node=DB::transaction(function()use($data){$apply=app(\App\Services\NodeRuntimeApply::class);$before=$apply->capture([$data['parent_id']??null]);$node=ProxyServer::create($data);$apply->queue($before,$apply->capture([$node->id,$node->parent_id]));return $node;});
-        return response()->json(['message' => 'نود ساخته شد؛ عامل سرور آن را خودکار دریافت می‌کند.', 'data' => $node->load('machine')], 201);
+        return response()->json(['message' => 'نود ساخته شد؛ عامل سرور آن را خودکار دریافت می‌کند.', 'data' => NodeCertificateEditor::present($node->load('machine'))], 201);
     }
 
     public function updateNode(Request $request, ProxyServer $node): JsonResponse
@@ -228,11 +266,11 @@ class InfrastructureController extends Controller
             $locked=ProxyServer::whereKey($node->id)->lockForUpdate()->firstOrFail();
             $ids=[$node->id,$locked->parent_id,$data['parent_id']??null];
             $before=$apply->capture($ids);
-            $locked->update($data);
+            $locked->update(NodeCertificateEditor::restore($data, $locked));
             if(!$locked->parent_id)ProxyServer::where('parent_id',$locked->id)->update(['machine_id'=>$locked->machine_id,'kernel'=>$locked->kernel,'rate'=>$locked->rate,'warp_enabled'=>$locked->warp_enabled]);
             $apply->queue($before,$apply->capture($ids));
         });
-        return response()->json(['message'=>'نود ذخیره شد؛ تغییرات اجرایی مرتبط برای اعمال فوری ارسال می‌شوند.','data'=>$node->fresh('machine')]);
+        return response()->json(['message'=>'نود ذخیره شد؛ تغییرات اجرایی مرتبط برای اعمال فوری ارسال می‌شوند.','data'=>NodeCertificateEditor::present($node->fresh('machine'))]);
     }
 
     public function cloneNode(ProxyServer $node): JsonResponse
@@ -273,7 +311,7 @@ class InfrastructureController extends Controller
             }
             return $copy;
         });
-        return response()->json(['message' => 'کپی به نود اصلی متصل شد؛ نمایش در سابسکرایب خاموش است.', 'data' => $copy->load('parent', 'machine')], 201);
+        return response()->json(['message' => 'کپی به نود اصلی متصل شد؛ نمایش در سابسکرایب خاموش است.', 'data' => NodeCertificateEditor::present($copy->load('parent', 'machine'))], 201);
     }
 
     public function deleteNode(ProxyServer $node): JsonResponse
@@ -287,13 +325,14 @@ class InfrastructureController extends Controller
     {
         $counts = DB::table('v2_user')->select('plan_id')->selectRaw('COUNT(*) AS users_count')->groupBy('plan_id');
         $active = DB::table('v2_user')->select('plan_id')->selectRaw('COUNT(*) AS active_users_count')
-            ->where('banned', 0)->whereRaw('(u + d) < transfer_enable')->groupBy('plan_id');
+            ->where('banned', 0)->where(fn ($q) => $q->where('v2_user.service_type', 'smartdns')->orWhereRaw('(u + d) < transfer_enable'))->groupBy('plan_id');
         \App\Services\SubscriptionValidity::whereUnexpired($active);
         $plans = DB::table('v2_plan')
             ->leftJoinSub($counts, 'plan_users', 'plan_users.plan_id', '=', 'v2_plan.id')
             ->leftJoinSub($active, 'plan_active', 'plan_active.plan_id', '=', 'v2_plan.id')
             ->select('v2_plan.*')->selectRaw('COALESCE(plan_users.users_count, 0) AS users_count, COALESCE(plan_active.active_users_count, 0) AS active_users_count')
             ->orderBy('v2_plan.sort')->get()->map(function ($plan) {
+            $plan->country_ids = VpnCountries::ids($plan);
             $plan->users_count = (int) $plan->users_count;
             $plan->active_users_count = (int) $plan->active_users_count;
             $plan->tags = is_string($plan->tags) ? (json_decode($plan->tags, true) ?: []) : ($plan->tags ?? []);
@@ -304,9 +343,14 @@ class InfrastructureController extends Controller
 
     public function savePlan(Request $request, ?int $plan = null): JsonResponse
     {
-        $request->merge(['service_type'=>$request->input('service_type','v2ray')]);
+        $type = $request->input('service_type', 'v2ray');
+        $request->merge(['service_type' => !$plan && $type === 'l2tp' ? 'ikev2' : $type]);
         $data = $request->validate([
-            'service_type'=>'required|in:v2ray,wireguard,anyconnect',
+            'service_type' => ['required', Rule::in(array_keys(\App\Services\SubscriptionServiceType::LABELS))],
+            'ipsec_instance_id' => 'nullable|required_if:service_type,ikev2,l2tp|integer|exists:speedbox_ipsec_instances,id',
+            'outline_instance_id' => 'nullable|required_if:service_type,outline|integer|exists:speedbox_outline_instances,id',
+            'smart_dns_instance_id' => 'nullable|required_if:service_type,smartdns|integer|exists:speedbox_smart_dns_instances,id',
+            'openvpn_instance_id'=>'nullable|required_if:service_type,openvpn|integer|exists:speedbox_openvpn_instances,id',
             'anyconnect_instance_id'=>'nullable|required_if:service_type,anyconnect|integer|exists:speedbox_anyconnect_instances,id',
             'wireguard_instance_id'=>'nullable|required_if:service_type,wireguard|integer|exists:speedbox_wireguard_instances,id',
             'name' => ['required', 'string', 'max:100'],
@@ -343,6 +387,48 @@ class InfrastructureController extends Controller
         } else {
             unset($data['anyconnect_instance_id']);
         }
+        if ($data['service_type'] === 'openvpn') {
+            $data['group_id'] = 0;
+            abort_if((int) ($data['device_limit'] ?? 1) > 16 || (int) ($data['speed_limit'] ?? 0) > 10000,
+                422,'محدودیت OpenVPN باید حداکثر ۱۶ دستگاه و ۱۰۰۰۰ مگابیت باشد.');
+            $data['device_limit'] = max(1,(int)($data['device_limit'] ?? 1));
+        } elseif (\Illuminate\Support\Facades\Schema::hasColumn('v2_plan','openvpn_instance_id')) {
+            $data['openvpn_instance_id'] = null;
+        } else {
+            unset($data['openvpn_instance_id']);
+        }
+        if (in_array($data['service_type'], \App\Models\IpsecInstance::PROTOCOLS, true)) {
+            abort_if($data['transfer_enable'] < 1 || (int) ($data['speed_limit'] ?? 0) > 10000, 422, 'IPsec به حجم مثبت و سرعت حداکثر ۱۰۰۰۰ مگابیت نیاز دارد.');
+            $data['group_id'] = 0;
+        } elseif (\Illuminate\Support\Facades\Schema::hasColumn('v2_plan', 'ipsec_instance_id')) {
+            $data['ipsec_instance_id'] = null;
+        } else {
+            unset($data['ipsec_instance_id']);
+        }
+        if ($data['service_type'] === 'outline') {
+            abort_if((int) ($data['device_limit'] ?? 1) > 16 || $data['transfer_enable'] < 1, 422, 'Outline به حجم مثبت و حداکثر ۱۶ کلید دستگاه نیاز دارد.');
+            $data['group_id'] = 0;
+            $data['device_limit'] = max(1, (int) ($data['device_limit'] ?? 1));
+            $data['speed_limit'] = null;
+        } elseif (\Illuminate\Support\Facades\Schema::hasColumn('v2_plan', 'outline_instance_id')) {
+            $data['outline_instance_id'] = null;
+        } else {
+            unset($data['outline_instance_id']);
+        }
+        if ($data['service_type'] === 'smartdns') {
+            $data = array_replace($data, ['group_id' => 0, 'transfer_enable' => 0, 'device_limit' => 1,
+                'speed_limit' => null, 'reset_traffic_method' => 2]);
+        } elseif (\Illuminate\Support\Facades\Schema::hasColumn('v2_plan', 'smart_dns_instance_id')) {
+            $data['smart_dns_instance_id'] = null;
+        } else {
+            unset($data['smart_dns_instance_id']);
+        }
+        $selection = $request->validate([
+            'country_ids' => 'sometimes|array|min:1',
+            'country_ids.*' => 'integer|distinct|min:1',
+            'original_country_ids' => 'sometimes|array',
+            'original_country_ids.*' => 'integer|distinct|min:1',
+        ]);
         $forceUpdate = $request->boolean('force_update');
         unset($data['force_update']);
         foreach (['group_id', 'transfer_enable', 'speed_limit', 'device_limit', 'capacity_limit', 'reset_traffic_method'] as $key) {
@@ -350,7 +436,13 @@ class InfrastructureController extends Controller
         }
         if (array_key_exists('tags', $data)) $data['tags'] = json_encode($data['tags'] ?? [], JSON_UNESCAPED_UNICODE);
         $data['updated_at'] = time();
-        $plan = DB::transaction(function () use ($plan, $data, $forceUpdate) {
+        $plan = DB::transaction(function () use ($plan, $data, $forceUpdate, $selection) {
+            $countries = null;
+            if (isset($selection['country_ids'])) {
+                $countries = VpnCountries::validate($data['service_type'], $selection['country_ids']);
+                $data[VpnCountries::kind($data['service_type']).'_instance_id'] = $countries[0];
+                $data['vpn_countries'] = count($countries)>1 ? json_encode($countries) : null;
+            }
             if($data['service_type']==='wireguard'){
                 $instance=\App\Models\WireGuardInstance::whereKey($data['wireguard_instance_id'])->lockForUpdate()->first();
                 abort_unless($instance,422,'سرویس WireGuard یافت نشد.');
@@ -360,10 +452,35 @@ class InfrastructureController extends Controller
                 $instance = \App\Models\AnyConnectInstance::whereKey($data['anyconnect_instance_id'])->lockForUpdate()->first();
                 abort_unless($instance && $instance->status !== 'deleting', 422, 'سرور AnyConnect قابل استفاده نیست.');
             }
+            if ($data['service_type'] === 'openvpn') {
+                $pool = \App\Models\OpenVpnInstance::whereKey($data['openvpn_instance_id'])->lockForUpdate()->first();
+                abort_unless($pool && $pool->status !== 'deleting',422,'سرویس OpenVPN در دسترس نیست.');
+            }
+            if (in_array($data['service_type'], \App\Models\IpsecInstance::PROTOCOLS, true)) {
+                $gateway = \App\Models\IpsecInstance::whereKey($data['ipsec_instance_id'])->lockForUpdate()->first();
+                abort_unless($gateway && $gateway->supports('ikev2') && $gateway->supports('l2tp') && !in_array($gateway->status, ['deleting', 'delete_failed'], true),
+                    422, 'دروازهٔ انتخاب‌شده باید هر دو پروتکل L2TP و IKEv2 را پشتیبانی کند.');
+            }
+            if ($data['service_type'] === 'outline') {
+                $instance = \App\Models\OutlineInstance::whereKey($data['outline_instance_id'])->lockForUpdate()->first();
+                abort_unless($instance && $instance->status !== 'deleting', 422, 'سرور Outline در دسترس نیست.');
+            }
+            if ($data['service_type'] === 'smartdns') {
+                $instance = \App\Models\SmartDnsInstance::whereKey($data['smart_dns_instance_id'])->lockForUpdate()->first();
+                abort_unless($instance && empty($instance->configuration['managed_ingress']) && $instance->status !== 'deleting',
+                    422, 'سرور Smart DNS در دسترس نیست.');
+            }
             if (!$plan) return DB::table('v2_plan')->insertGetId([...$data, 'created_at' => time()]);
             $existing = DB::table('v2_plan')->where('id', $plan)->lockForUpdate()->first();
             abort_unless($existing, 404, 'پلن یافت نشد.');
-            abort_if(($existing->service_type??'v2ray')!==$data['service_type'] || (int)($existing->wireguard_instance_id??0)!==(int)($data['wireguard_instance_id']??0) || (int) ($existing->anyconnect_instance_id ?? 0) !== (int) ($data['anyconnect_instance_id'] ?? 0),422,'نوع سرویس و سرور پلن قابل تغییر نیست؛ پلن جدید بسازید.');
+            abort_if(($existing->service_type ?? 'v2ray') !== $data['service_type'],422,'نوع سرویس پلن قابل تغییر نیست.');
+            if ($countries === null) {
+                $binding = \App\Services\SubscriptionServiceType::instanceColumn($data['service_type']);
+                abort_if($binding && (int)$existing->$binding !== (int)$data[$binding],422,'نوع سرویس و سرور پلن قابل تغییر نیست؛ پلن جدید بسازید.');
+            } else {
+                abort_if(isset($selection['original_country_ids']) && VpnCountries::ids($existing) !== array_map('intval',$selection['original_country_ids']),
+                    409,'سرویس‌های این پلن تغییر کرده‌اند. فرم را دوباره باز کنید.');
+            }
             $changed = [];
             foreach (['group_id', 'transfer_enable', 'speed_limit', 'device_limit'] as $field) {
                 if (!array_key_exists($field, $data)) continue;
@@ -378,6 +495,16 @@ class InfrastructureController extends Controller
                 if ($userChanges) DB::table('v2_user')->where('plan_id', $plan)->update($userChanges);
                 if (array_key_exists('device_limit', $changed)) {
                     app(\App\Services\TariffConnectionPolicy::class)->applyPlanDefault((int) $plan, $changed['device_limit']);
+                }
+            }
+            if ($forceUpdate && $countries !== null && VpnCountries::ids($existing) !== $countries) {
+                VpnCountries::apply($existing, $countries, array_key_exists('device_limit',$changed));
+            } elseif ($forceUpdate && VpnCountries::kind($data['service_type']) && array_key_exists('device_limit',$changed)) {
+                // An earlier edit may have intentionally left customers on older countries.
+                if ($data['service_type'] === 'wireguard') {
+                    DB::table('v2_user')->where('plan_id',$plan)->where('service_type','wireguard')
+                        ->whereNotNull('vpn_countries')->lockForUpdate()->chunkById(100, fn ($users) =>
+                            \App\Services\WireGuardCapacity::allocateBatch($users->all()));
                 }
             }
             $previousReset = $existing->reset_traffic_method === null ? null : (int) $existing->reset_traffic_method;
@@ -645,7 +772,7 @@ class InfrastructureController extends Controller
             abort_if(ProxyServer::where('machine_id', $node->machine_id)->where('server_port', $node->server_port)->where('enabled', true)->where('id', '!=', $node->id)->where(fn ($q) => $q->whereNull('parent_id')->orWhere('parent_id', 0))->exists(), 422, 'پورت سرور توسط نود دیگری استفاده شده است.');
         }
         DB::transaction(function()use($node,$data){$node=ProxyServer::whereKey($node->id)->lockForUpdate()->firstOrFail();$apply=app(\App\Services\NodeRuntimeApply::class);$ids=[$node->id,$node->parent_id];$before=$apply->capture($ids);$node->update($data);$apply->queue($before,$apply->capture($ids));});
-        return response()->json(['message' => 'وضعیت نود ذخیره شد.', 'data' => $node->fresh()]);
+        return response()->json(['message' => 'وضعیت نود ذخیره شد.', 'data' => NodeCertificateEditor::present($node->fresh())]);
     }
 
     public function sortNodes(Request $request): JsonResponse

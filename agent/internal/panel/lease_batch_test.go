@@ -80,3 +80,29 @@ func TestLeaseBatchRejectsIncompleteResults(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuityNegotiation(t *testing.T) {
+	ts, c := newTestServer(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/server/handshake" {
+			fmt.Fprint(w, `{"offline_policy_version":1,"connection_limits":{"enabled":true,"renew_batch":{"version":1,"max_items":64}}}`)
+			return
+		}
+		var p struct {
+			Resume bool
+			Leases []admission.Renewal
+		}
+		if json.NewDecoder(r.Body).Decode(&p) != nil || !p.Resume || len(p.Leases) != 1 {
+			t.Error("missing opt in")
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": []admission.RenewalResult{{Renewal: p.Leases[0], Allowed: false, Revoked: true}}})
+	})
+	defer ts.Close()
+	if _, err := c.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.ResumeConnectionLeases(context.Background(), []admission.Renewal{{1, "192.0.2.7", "lease"}})
+	if err != nil || len(out) != 1 || !out[0].Revoked || out[0].Allowed {
+		t.Fatal("missing rejection", err)
+	}
+}

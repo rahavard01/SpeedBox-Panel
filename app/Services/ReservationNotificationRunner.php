@@ -18,6 +18,15 @@ final class ReservationNotificationRunner
                         $session = UserBotSession::find($row->session_id);
                         $setting = $session ? UserBotSetting::find($session->setting_id) : null;
                         if (!$setting || !$setting->is_enabled || !$setting->bot_token || !$session->telegram_chat_id) continue;
+                        if (\Illuminate\Support\Facades\Schema::hasTable('user_bot_accounts')) {
+                            $reservation = DB::table('speedbox_subscription_reservations')->find($row->reservation_id);
+                            $user = $reservation ? DB::table('v2_user')->find($reservation->user_id) : null;
+                            $link = $user ? \App\Models\UserBotAccount::where('session_id', $session->id)->where('user_id', $user->id)->first() : null;
+                            if (!$link || !UserBot\BotAccounts::valid($link, $user, $setting)) {
+                                DB::table('speedbox_reservation_notifications')->where('id', $row->id)->delete();
+                                continue;
+                            }
+                        }
                         (new UserBotTelegram((string) $setting->bot_token))->sendMessage($session->telegram_chat_id, $row->message);
                         DB::table('speedbox_reservation_notifications')->where('id', $row->id)->update(['sent_at' => now(), 'last_error' => null]);
                     } catch (\Throwable $e) {

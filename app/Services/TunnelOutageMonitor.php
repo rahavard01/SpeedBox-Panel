@@ -21,19 +21,32 @@ class TunnelOutageMonitor
 
     public function quiet(ServerTunnel $tunnel, bool $ignoreReadOnly=false): bool
     {
+        $hasTimestamp = null;
+        return $this->quietInSweep($tunnel, $ignoreReadOnly, $hasTimestamp);
+    }
+
+    private function quietInSweep(ServerTunnel $tunnel, bool $ignoreReadOnly, ?bool &$hasTimestamp): bool
+    {
         $ids = [$tunnel->iran_server_id, $tunnel->foreign_server_id];
         $leases = DB::table('speedbox_tunnel_leases as leases')->join('speedbox_tunnel_operations as operations','operations.id','=','leases.operation_id')->whereIn('leases.managed_server_id',$ids);
         if ($ignoreReadOnly) $leases->whereNotIn('operations.action',self::READ_ONLY);
         if ($leases->exists()) return true;
-        $deployments = DB::table('speedbox_deployments')->whereIn('managed_server_id',$ids)->where(function ($query) {
+        $hasTimestamp ??= Schema::hasColumn('speedbox_deployments','updated_at');
+        $deployments = DB::table('speedbox_deployments')->whereIn('managed_server_id',$ids)->where(function ($query) use ($hasTimestamp) {
             $query->whereIn('status',['queued','running']);
-            if (Schema::hasColumn('speedbox_deployments','updated_at')) $query->orWhere('updated_at','>',now()->subMinutes(2));
+            if ($hasTimestamp) $query->orWhere('updated_at','>',now()->subMinutes(2));
         });
         if ($deployments->exists()) return true;
         // Also cover tests and maintenance of another tunnel on a shared server.
-        $tunnelIds = ServerTunnel::where(fn ($q) => $q->whereIn('iran_server_id',$ids)->orWhereIn('foreign_server_id',$ids))->pluck('id');
-        if (TunnelOperation::whereIn('tunnel_id',$tunnelIds)->whereNotIn('action',self::READ_ONLY)
-            ->where('updated_at','>',now()->subMinutes(2))->exists()) return true;
+        $tunnelIds = ServerTunnel::where(fn ($q) => $q->whereIn('iran_server_id',$ids)->orWhereIn('foreign_server_id',$ids))->select('id');
+        $recent = TunnelOperation::whereNotIn('action',self::READ_ONLY)
+            ->where('updated_at','>',now()->subMinutes(2));
+        try {
+            $busy = (clone $recent)->whereIn('tunnel_id', $tunnelIds)->exists();
+        } catch (\Illuminate\Database\QueryException) {
+            $busy = $recent->whereIn('tunnel_id', $tunnelIds->pluck('id'))->exists();
+        }
+        if ($busy) return true;
         return \App\Models\TunnelConnectionTest::where(fn ($q) => $q->whereIn('iran_server_id',$ids)->orWhereIn('foreign_server_id',$ids))
             ->where('updated_at','>',now()->subMinutes(2))->exists();
     }
@@ -48,10 +61,13 @@ class TunnelOutageMonitor
             $tunnels = ServerTunnel::leftJoin('speedbox_tunnel_alerts as alerts','alerts.tunnel_id','=','speedbox_tunnels.id')
                 ->whereNotIn('speedbox_tunnels.status',['deleted','stopped','queued'])
                 ->orderBy('alerts.next_probe_at')->orderBy('speedbox_tunnels.id')->get(['speedbox_tunnels.*']);
+            // Only schema metadata is shared within a sweep. Leases and operations
+            // can change between tunnels, including as a result of this tick.
+            $hasTimestamp = null;
             foreach ($tunnels as $tunnel) {
                 if (!($tunnel->settings['enabled']??true)) { $this->reset($tunnel->id); continue; }
                 $state = DB::table('speedbox_tunnel_alerts')->where('tunnel_id',$tunnel->id)->first();
-                if ($this->quiet($tunnel,true)) { $this->reset($tunnel->id); continue; }
+                if ($this->quietInSweep($tunnel, true, $hasTimestamp)) { $this->reset($tunnel->id); continue; }
                 if ($this->eligible($tunnel) && app(TunnelAlertSettings::class)->capability()['available'] && $state?->incident && (!$state->next_delivery_at || now()->gte($state->next_delivery_at))) {
                     SendTunnelOutageAlert::dispatch($tunnel->id,$state->incident);
                 }

@@ -3,13 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\PanelBotSession;
-use App\Models\UserBotSession;
 use App\Models\UserBotSetting;
 use App\Services\TelegramConfig;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
+use App\Services\TelegramBroadcast\{BroadcastQueue, BroadcastReport};
 
 class BotBroadcastController extends Controller
 {
@@ -19,11 +17,7 @@ class BotBroadcastController extends Controller
             'message' => ['required', 'string', 'max:4000'],
         ]);
 
-        $owner = $this->resolveOwner($request);
-
-        $setting = UserBotSetting::where('owner_type', $owner['type'])
-            ->where('owner_id', $owner['id'])
-            ->first();
+        $setting = $this->userSetting($request);
 
         if (!$setting || empty($setting->bot_token)) {
             return response()->json([
@@ -32,38 +26,11 @@ class BotBroadcastController extends Controller
             ], 422);
         }
 
-        $chatIds = UserBotSession::where('setting_id', $setting->id)
-            ->whereNotNull('telegram_chat_id')
-            ->when(!empty($setting->owner_telegram_chat_id), function ($q) use ($setting) {
-                $q->where('telegram_chat_id', '!=', (string) $setting->owner_telegram_chat_id);
-            })
-            ->pluck('telegram_chat_id')
-            ->unique()
-            ->values();
+        $campaign = app(BroadcastQueue::class)->panel((string) $setting->bot_token, 'users',
+            (int) $setting->id, $data['message'], (string) $setting->owner_telegram_chat_id,
+            $request->header('Idempotency-Key'));
 
-        $sent = 0;
-        $failed = 0;
-
-        foreach ($chatIds as $chatId) {
-            try {
-                $res = Http::timeout(15)->post("https://api.telegram.org/bot{$setting->bot_token}/sendMessage", [
-                    'chat_id' => (string) $chatId,
-                    'text' => $data['message'],
-                    'disable_web_page_preview' => true,
-                ]);
-
-                data_get($res->json(), 'ok') ? $sent++ : $failed++;
-            } catch (\Throwable $e) {
-                $failed++;
-            }
-        }
-
-        return response()->json([
-            'status' => 'success',
-            'sent' => $sent,
-            'failed' => $failed,
-            'message' => "پیام گروهی با موفقیت برای {$sent} اکانت تلگرام ارسال شد",
-        ]);
+        return $this->queued($campaign, false);
     }
 
     public function partnersBot(Request $request)
@@ -83,38 +50,47 @@ class BotBroadcastController extends Controller
 
         $panelUserId = (int) $this->resolveOwner($request)['id'];
 
-        $chatIds = PanelBotSession::whereNotNull('chat_id')
-            ->where(function ($q) use ($panelUserId) {
-                $q->whereNull('panel_user_id')
-                    ->orWhere('panel_user_id', '!=', $panelUserId);
-            })
-            ->pluck('chat_id')
-            ->unique()
-            ->values();
+        $campaign = app(BroadcastQueue::class)->panel($token, 'partners_panel', $panelUserId,
+            $data['message'], '', $request->header('Idempotency-Key'));
 
-        $sent = 0;
-        $failed = 0;
+        return $this->queued($campaign, true);
+    }
 
-        foreach ($chatIds as $chatId) {
-            try {
-                $res = Http::timeout(15)->post("https://api.telegram.org/bot{$token}/sendMessage", [
-                    'chat_id' => (string) $chatId,
-                    'text' => $data['message'],
-                    'disable_web_page_preview' => true,
-                ]);
+    public function userStatus(Request $request, BroadcastReport $report)
+    {
+        $setting = $this->userSetting($request);
+        return response()->json($report->latest($setting?->bot_token, $setting?->id, false))
+            ->header('Cache-Control', 'private, no-store');
+    }
 
-                data_get($res->json(), 'ok') ? $sent++ : $failed++;
-            } catch (\Throwable $e) {
-                $failed++;
-            }
+    public function partnersStatus(BroadcastReport $report)
+    {
+        return response()->json($report->latest(TelegramConfig::token(), null, true))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function userSetting(Request $request): ?UserBotSetting
+    {
+        $owner = $this->resolveOwner($request);
+
+        return UserBotSetting::where('owner_type', $owner['type'])
+            ->where('owner_id', $owner['id'])->first();
+    }
+
+    private function queued(?int $campaign, bool $partners)
+    {
+        if ($campaign === null) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'ارسال گروهی دیگری در حال انجام است. پس از پایان آن دوباره تلاش کنید.',
+            ], 409);
         }
-
         return response()->json([
             'status' => 'success',
-            'sent' => $sent,
-            'failed' => $failed,
-            'message' => "پیام گروهی با موفقیت برای {$sent} اکانت تلگرام ارسال شد",
-        ]);
+            'state' => 'queued',
+            'broadcast_id' => $campaign,
+            'message' => BroadcastReport::progress($partners),
+        ], 202);
     }
 
     private function resolveOwner(Request $request): array
@@ -124,6 +100,8 @@ class BotBroadcastController extends Controller
         $panelUser = DB::table('panel_users')
             ->whereRaw('LOWER(email) = ?', [strtolower((string) $user->email)])
             ->first();
+
+        abort_unless($panelUser, 403);
 
         return [
             'type' => ((int) ($panelUser->role ?? 0) === 1) ? 'admin' : 'partner',

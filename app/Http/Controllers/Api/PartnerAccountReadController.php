@@ -31,16 +31,20 @@ final class PartnerAccountReadController extends Controller
             ->header('Cache-Control', 'no-store');
     }
 
+    public function presence(Request $request, AccountOnlineStatus $online)
+    {
+        $this->accounts($request);
+        $owner = $request->user();
+        $index = $online->presenceIndex((int) $owner->role === 1 ? null : (string) $owner->code);
+        return response()->json(['data' => $index])->header('Cache-Control', 'private, no-store');
+    }
+
     public function online(Request $request, AccountOnlineStatus $online)
     {
         $data = $request->validate(['ids' => ['required', 'array', 'min:1', 'max:500'], 'ids.*' => ['required', 'integer', 'min:1', 'distinct']]);
-        $accounts = $this->accounts($request)->whereIn('id', $data['ids'])->get(['id', 'device_limit']);
+        $accounts = $this->accounts($request)->whereIn('id', $data['ids'])->get(['id', 'device_limit', 'service_type', 't', 'v2ray_last_seen_at']);
         abort_unless($accounts->count() === count($data['ids']), 404);
-        $counts = $online->counts($accounts->pluck('id')->all());
-        return response()->json(['data' => $accounts->map(fn ($account) => [
-            'id' => (int) $account->id, 'online_count' => $counts[$account->id] ?? 0,
-            'device_limit' => $account->device_limit === null ? null : (int) $account->device_limit,
-        ])])->header('Cache-Control', 'no-store');
+        return response()->json(['data' => $online->onlineRows($accounts)])->header('Cache-Control', 'no-store');
     }
 
     public function details(Request $request, int $id)

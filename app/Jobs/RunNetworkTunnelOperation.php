@@ -48,7 +48,12 @@ class RunNetworkTunnelOperation implements ShouldQueue,ShouldBeEncrypted
                 // Allocation performs SSH reads. Persist rollback inputs even if
                 // that preparation fails before the first host is mutated.
                 $op->update(['payload'=>$state]);
-                try {$state['settings']=\App\Services\TrustedTunnelOrigin::upgrade($tunnel,$state['settings']??$tunnel->settings);$state['origin_upgraded']=true;}
+                try {
+                    $desired = $state['settings'] ?? $tunnel->settings;
+                    if ($tunnel->engine === 'gost') $desired['version'] = \App\Support\NetworkTunnelRules::GOST_VERSION;
+                    $state['settings'] = \App\Services\TrustedTunnelOrigin::upgrade($tunnel, $desired);
+                    $state['origin_upgraded'] = true;
+                }
                 catch(Throwable $error){$state['error']=$error->getMessage();$state['phase']='failed';$state['side']=0;}
             }
             if($op->deadline->isPast()&&!in_array($state['phase'],['rollback','failed','commit','done'],true)){
@@ -153,10 +158,25 @@ class RunNetworkTunnelOperation implements ShouldQueue,ShouldBeEncrypted
                 }
                 $manager->finish($op,'succeeded',!empty($state['already_current'])?'ابزار هر دو سرور به‌روز است؛ تغییری انجام نشد.':'عملیات کامل شد.',['hosts'=>$resultHosts,'snapshots'=>$state['snapshots']??[],'cleanup_errors'=>$state['cleanup_errors']??[]]);
             } elseif($state['phase']==='failed') {
-                $tunnel->update(['settings'=>$state['old_settings'],'name'=>$state['old_name'],'status'=>empty($state['rollback_errors'])?($state['old_status']==='queued'?'failed':$state['old_status']):'failed',
+                $tunnel->update(['settings'=>$state['old_settings'],'name'=>$state['old_name'],
+                    'transport'=>$state['old_settings']['transport']??$tunnel->transport,
+                    'kind'=>array_key_exists('reverse',$state['old_settings'])?($state['old_settings']['reverse']?'reverse':'direct'):$tunnel->kind,
+                    'status'=>empty($state['rollback_errors'])?($state['old_status']==='queued'?'failed':$state['old_status']):'failed',
                     'message'=>$op->action==='engine-update'?'به‌روزرسانی ابزار کامل نشد؛ وضعیت دو سرور و گزارش بازگردانی تنظیمات تونل را بررسی کنید.':($op->action==='optimize'?'بهینه‌سازی کامل نشد؛ ممکن است بخشی از تنظیمات سرور اعمال شده باشد. گزارش را بررسی کنید.':(!$mutating?'دریافت گزارش کامل نشد؛ تنظیمات اتصال تغییر نکرد.':(empty($state['rollback_errors'])?'عملیات کامل نشد؛ تنظیمات قبلی بازگردانده شد.':'بازگردانی یکی از سمت‌ها کامل نشد؛ گزارش را بررسی کنید.')))]);
                 if(!empty($state['policy_changed']))try{app(\App\Services\TunnelOriginRemote::class)->refreshNodePolicy($tunnel,$settings,$state['old_settings'],true);}catch(Throwable){
                     $state['rollback_errors']['node_policy']='node policy reload failed';$tunnel->update(['status'=>'needs_review','message'=>'تنظیمات تونل بازگردانده شد؛ بازیابی سیاست هویت نود نیازمند بررسی است.']);
+                }
+                if ($tunnel->engine==='gost' && ($settings['source_identity_mode']??'')==='proxy-v2'
+                    && $mutating && !empty($state['prepared']) && empty($state['rollback_errors'])
+                    && ($settings['enabled']??true) && $op->deadline->gt(now()->addSeconds(150))) {
+                    $state['settings']['source_identity_mode']='origin';
+                    unset($state['policy_changed'],$state['database_committed'],$state['verify_attempts'],
+                        $state['snapshots'],$state['error']);
+                    $state=[...$state,'phase'=>'ensure','side'=>0,'revision'=>bin2hex(random_bytes(16)),
+                        'prepared'=>[],'hosts'=>[]];
+                    $op->update(['payload'=>$state,'message'=>'مسیر خصوصی GOST تأیید نشد. در حال اعمال دوباره با Origin…']);
+                    $this->continueOperation();
+                    return;
                 }
                 $manager->finish($op,'failed',$tunnel->message,['error'=>$state['error']??'operation failed','rollback_errors'=>$state['rollback_errors']??[],'hosts'=>$state['hosts']??[]]);
             } else {

@@ -1,0 +1,1122 @@
+/* Use the user cards as the mobile width reference. */
+@media (max-width: 767px) {
+  #app .center-box {
+    --list-width: 92%;
+    --list-action-width: 214px;
+    --list-control-gap: 17px;
+    --list-search-gap: 20px;
+    --list-results-gap: 26px;
+  }
+
+  /* First action 25px below the title (10px already on the heading). */
+  #app .center-box :is(.billing-root + .page-actions, .userbot-offers > .page-actions,
+      .mobile-growth-buttons, .tickets-action-row, .tickets-filter-wrap) {
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--list-control-gap);
+    width: 100% !important;
+    max-width: none;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box;
+  }
+  #app .center-box :is(.billing-root + .page-actions, .userbot-offers > .page-actions, .tickets-action-row) {
+    padding-top: 15px !important;
+  }
+  #app .center-box :is(.billing-root + .page-actions, .mobile-growth-buttons, .tickets-filter-wrap,
+      .entity-toolbar) > button,
+  #app .center-box .speedbox-infrastructure .tunnel-toolbar .tunnel-create {
+    box-sizing: border-box;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    flex: none;
+    width: min(100%, var(--list-action-width)) !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 8px !important;
+    margin: 0 !important;
+    line-height: 20px;
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
+
+  #app .center-box .page-actions .mobile-growth-buttons > button + button {
+    width: var(--list-width) !important;
+  }
+  #app .center-box .entity-toolbar > button.smartdns-engine-trigger,
+  #app .center-box .speedbox-infrastructure .tunnel-workspace .tunnel-toolbar .tunnel-create {
+    width: 100% !important;
+  }
+
+  /* Intrinsic tab widths prevent label wrapping. Extra space is shared, while
+     a crowded strip can scroll all the way to either edge, including in RTL. */
+  #app .center-box :is(.billing-root > .segmented, .billing-root + .segmented,
+      .page-actions + .segmented, .tickets-filter-wrap > .segmented,
+      .tunnel-toolbar > .network-filters, .configuration-shell > .configuration-tabs) {
+    box-sizing: border-box;
+    display: flex !important;
+    flex-flow: row nowrap !important;
+    justify-content: flex-start !important;
+    align-items: stretch;
+    gap: 0;
+    width: var(--list-width) !important;
+    min-width: 0;
+    max-width: none !important;
+    height: 40px !important;
+    min-height: 40px;
+    padding: 0;
+    margin: 15px auto 0 !important;
+    overflow: auto hidden !important;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  #app .center-box .page-actions + .segmented { margin-top: var(--list-control-gap) !important; }
+  #app .center-box .tickets-filter-wrap > .segmented { margin-top: 0 !important; }
+  #app .center-box :is(.billing-root > .segmented, .billing-root + .segmented,
+      .page-actions + .segmented, .tickets-filter-wrap > .segmented,
+      .tunnel-toolbar > .network-filters, .configuration-shell > .configuration-tabs) > button {
+    display: inline-flex;
+    box-sizing: border-box;
+    flex: 1 0 auto !important;
+    align-items: center;
+    justify-content: center;
+    width: auto !important;
+    min-width: max-content !important;
+    max-width: none;
+    height: 100% !important;
+    min-height: 0 !important;
+    padding: 0 14px !important;
+    font-size: 12px !important;
+    white-space: nowrap !important;
+    line-height: 20px;
+  }
+  #app .center-box .billing-root:has(> .segmented, > .invoice-billing-toolbar) {
+    grid-template-columns: minmax(0,1fr);
+    row-gap: 0;
+  }
+
+  /* Search and date selectors use the same edges. The admin's filter trigger
+     stays next to its search field and keeps the badge and focus behavior. */
+  #app .center-box .table-toolbar {
+    box-sizing: border-box;
+    width: var(--list-width) !important;
+    max-width: none !important;
+    min-width: 0;
+    padding: 0 !important;
+    margin: var(--list-search-gap) auto 0 !important;
+  }
+  #app .center-box .table-toolbar .search-field,
+  #app .center-box .table-toolbar input.form-control,
+  #app .center-box .table-toolbar > .user-list-filter-trigger {
+    min-width: 0;
+    margin: 0 !important;
+  }
+  #app .center-box .table-toolbar input.form-control { display: block; width: 100% !important; }
+  #app .center-box .table-toolbar.invoice-billing-toolbar { margin-top: 15px !important; }
+  #app .center-box .table-toolbar:is(.invoice-billing-toolbar,.store-toolbar.orders) {
+    gap: var(--list-search-gap) !important;
+  }
+  #app .center-box .invoice-billing-toolbar + .invoice-date-range { width: var(--list-width); }
+  #app .center-box .invoice-filter-selects { row-gap: var(--list-control-gap) !important; }
+  #app .center-box .table-toolbar .speedbox-native-select { height: 100% !important; }
+  #app .center-box .store-root .page-actions + .userbot-offers > .table-toolbar.orders {
+    margin-top: var(--list-control-gap) !important;
+  }
+  #app .center-box :is(.billing-root, .section-wrap, .userbot-offers) > .mobile-card-table,
+  #app .center-box > .mobile-card-table,
+  #app .center-box .mobile-card-table.reservation-mobile-users,
+  #app .center-box :is(.ticket-search-toolbar, .tickets-action-row, .segmented) ~ .announce-list {
+    margin-top: var(--list-results-gap) !important;
+  }
+
+  #app .center-box :is(.ticket-search-toolbar, .tickets-action-row, .segmented)
+      ~ .announce-list > .announce-card:first-child { margin-top: 0; }
+
+  #app .center-box :is(.ticket-search-toolbar, .tickets-action-row, .segmented)
+      ~ .announce-list > .announce-card {
+    width: var(--list-width);
+    box-sizing: border-box;
+    margin-inline: auto;
+  }
+
+  /* Keep the panel frame but inset the list once, including its toolbar. */
+  #app .speedbox-infrastructure {
+    padding-inline: 10px;
+  }
+  #app .speedbox-infrastructure:has(> .content > :is(.entity-toolbar,.tunnel-workspace,.configuration-shell,.two-columns,.emergency-page)) {
+    padding-inline: 4%;
+    --list-width: 100%;
+  }
+  #app .speedbox-infrastructure .content:has(> :is(.entity-toolbar,.tunnel-workspace,.configuration-shell)) {
+    margin-top: 15px;
+  }
+  #app .speedbox-infrastructure .toolbar.entity-toolbar {
+    width: var(--list-width);
+    display: flex;
+    flex-flow: column nowrap;
+    align-items: center;
+    gap: var(--list-control-gap);
+    margin: 0 auto var(--list-results-gap);
+  }
+  #app .speedbox-infrastructure .entity-toolbar > input.search {
+    flex: none;
+    order: 3;
+    width: 100%;
+    margin: calc(var(--list-search-gap) - var(--list-control-gap)) 0 0;
+  }
+  #app .center-box .tunnel-toolbar > .network-filters > .seg-btn { padding-inline: 10px !important; }
+  #app .speedbox-infrastructure .tunnel-workspace { row-gap: var(--list-results-gap); }
+  #app .speedbox-infrastructure .tunnel-workspace .tunnel-toolbar {
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 17px 8px;
+    width: var(--list-width);
+    margin: 0 auto;
+    align-items: center;
+  }
+  #app .speedbox-infrastructure .tunnel-toolbar > .tunnel-toolbar-create {
+    grid-area: 1 / 1;
+    justify-self: stretch;
+  }
+  #app .speedbox-infrastructure .tunnel-toolbar > .tunnel-toolbar-actions { grid-area: 1 / 2; }
+  #app .speedbox-infrastructure .tunnel-toolbar > .network-filters {
+    grid-area: 2 / 1 / auto / -1;
+    width: 100% !important;
+    margin: 0 !important;
+  }
+  #app .speedbox-infrastructure .configuration-shell > .configuration-tabs {
+    margin: 0 auto var(--list-results-gap) !important;
+  }
+  #app .speedbox-infrastructure .two-columns,
+  #app .speedbox-infrastructure .tunnel-workspace .tunnel-grid { grid-template-columns: minmax(0,1fr); }
+  #app .speedbox-infrastructure .tunnel-card > footer {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 8px;
+  }
+  #app .speedbox-infrastructure .tunnel-card > footer .button {
+    box-sizing: border-box;
+    width: 100%;
+    height: 40px;
+    border-radius: var(--sb-card-action-radius);
+    font-size: 12px;
+    font-weight: 900;
+    justify-content: center;
+  }
+}
+
+/* In the compact access and routing rows only the name may wrap. */
+#app .speedbox-infrastructure .two-columns .machine-top {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 10px;
+}
+#app .speedbox-infrastructure .two-columns .machine-top > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#app .speedbox-infrastructure .two-columns .machine-top > .actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+#app .speedbox-infrastructure .two-columns .machine-top > .actions > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Sync uses a separate hue from reports and activation on both layouts. */
+#app .speedbox-infrastructure .button.entity-report:is(
+    [data-wg-action="sync"], [data-ovpn-action="sync"], [data-action="sync"], [data-ac-action="update"]) {
+  background: linear-gradient(180deg,#884bc2,#523071) !important;
+}
+
+/* Vue switches to cards at 768px; the infrastructure renderer uses 767px.
+   Only style existing card footers, never the actions in a modal. */
+@media (max-width: 768px) {
+  #app .center-box :is(.mobile-card-actions, .entity-card-actions) { margin-top: 10px; }
+  #app .center-box :is(.mobile-card-actions, .entity-card-actions)
+      > :is(.panel-record-actions, .mobile-partner-actions, .mobile-tutorial-actions, .actions) {
+    display: grid;
+    direction: rtl;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(6, minmax(0,1fr));
+    gap: 8px;
+    align-items: stretch;
+  }
+  #app .center-box :is(.mobile-card-actions, .entity-card-actions) :is(
+      .panel-record-actions, .mobile-partner-actions, .mobile-tutorial-actions, .actions) > button,
+  #app .center-box .mobile-card-actions > :is(.mobile-request-btn,.mobile-deposit-btn) {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    margin: 0;
+    padding: 4px 3px;
+    border-radius: var(--sb-card-action-radius);
+    font: 900 12px/1.35 "Vazirmatn Variable", Vazirmatn, sans-serif;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    grid-column: span 2;
+  }
+  /* Two equal columns for two or four actions. Five use three then two. */
+  #app .center-box :is(.mobile-card-actions, .entity-card-actions)
+      > :is(.panel-record-actions, .mobile-partner-actions, .mobile-tutorial-actions, .actions)
+      > button:only-child { grid-column: 1 / -1; }
+  #app .center-box :is(.mobile-card-actions, .entity-card-actions)
+      > :is(.panel-record-actions, .mobile-partner-actions, .mobile-tutorial-actions, .actions):has(
+        > button:nth-child(2):last-child, > button:nth-child(4):last-child) > button,
+  #app .center-box .entity-card-actions .actions:has(> button:nth-child(5):last-child)
+      > button:nth-last-child(-n+2) { grid-column: span 3; }
+
+  #app .center-box :is(.mobile-partner-actions,.mobile-tutorial-actions) > .entity-delete { order: 1; }
+  #app .center-box .mobile-card-actions .mobile-user-actions { gap: 8px; }
+  #app .center-box .mobile-user-actions :is(.mobile-view-user-btn,.account-actions-trigger) {
+    box-sizing: border-box;
+    height: 40px;
+    border-radius: var(--sb-card-action-radius);
+  }
+  #app .center-box .mobile-user-actions .account-actions-trigger { width: 40px; }
+  /* Reserve enough room for the stock label and the server restart action. */
+  #app .store-root .mobile-card-actions .panel-record-actions:has(.add-stock) {
+    grid-template-columns: 1fr 1.7fr .8fr;
+  }
+  #app .store-root .mobile-card-actions .panel-record-actions:has(.add-stock) > button {
+    grid-column: auto;
+  }
+  #app .store-root .mobile-card-actions .panel-record-actions > button.add-stock {
+    font-size: 11px;
+    padding-inline: 1px;
+  }
+  #app .center-box [data-server-row] .entity-card-actions .actions {
+    grid-template-columns: .9fr .8fr 1.3fr 1.5fr .75fr .75fr;
+  }
+  #app .center-box .entity-card-actions .actions > button { font-size: 11px; }
+}
+
+/* Narrow desktop windows: preserve the pinned column while allowing more
+   space for data. A three-action event fits on a single line. */
+@media (min-width: 769px) and (max-width: 960px) {
+  #app .campaign-table .growth-actions:has(> button:nth-child(3):last-child) {
+    display: flex;
+    gap: 4px;
+  }
+  #app .campaign-table .growth-actions:has(> button:nth-child(3):last-child) > button {
+    padding-inline: 5px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  #app .speedbox-infrastructure .entity-list-shell :is(.wg-table,table:has([data-server-row]))
+      :is(th,td):first-child { width: 1%; white-space: nowrap; }
+  #app .speedbox-infrastructure .entity-list-shell :is(.wg-table,table:has([data-server-row])) .actions {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  #app .speedbox-infrastructure .entity-list-shell :is(.wg-table,table:has([data-server-row])) .actions > button {
+    white-space: nowrap;
+    padding-inline: 6px !important;
+  }
+}
+
+/* The storefront places orders between categories and search. */
+@media (max-width: 768px) {
+  #app .center-box .store-root > .store-orders-link {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    width: var(--list-width, 92%) !important;
+    max-width: none;
+    height: 36px;
+    margin: 17px auto 0 !important;
+    gap: 7px;
+  }
+  #app .store-root > .segmented.categories { margin-bottom: 0; }
+}
+@media (min-width: 769px) {
+  #app .store-root > .store-orders-link { display: none !important; }
+}
+
+/* Store uses its stacked commands one pixel past the other toolbars. */
+@media (width: 768px) {
+  #app .center-box :is(.table-toolbar, .announce-list .announce-card,
+      .billing-root + .segmented, .page-actions + .segmented, .tickets-filter-wrap .segmented) {
+    width: 92% !important;
+    margin-inline: auto !important;
+    box-sizing: border-box;
+  }
+  #app .center-box .orders-scroll .table-toolbar { width: 100% !important; }
+  #app .center-box :is(.billing-root + .segmented, .page-actions + .segmented, .tickets-filter-wrap .segmented) > button { flex: 1 0 auto; }
+  #app .store-root .page-actions.mobile-only {
+    grid-template-columns: 214px;
+    justify-content: center;
+  }
+  #app .store-root .categories { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
+  #app .store-root .categories > button { flex: 1 0 auto; white-space: nowrap; }
+}
+
+/* Match the user-list title and table gaps without changing pagination or
+   the custom date range. The invoice grid adds a separate 12px row gap. */
+@media (min-width: 769px) {
+  #app .center-box { --list-unit: var(--speedbox-ui-unit, 1px); }
+  #app .center-box .billing-root > :is(.segmented,.invoice-billing-toolbar) {
+    margin-top: calc(-2 * var(--list-unit)) !important;
+    margin-bottom: 0 !important;
+  }
+  #app .center-box .store-root .store-toolbar.orders { margin-top: calc(10 * var(--list-unit)) !important; }
+  #app .center-box .orders-scroll .store-toolbar.orders + .table-shell {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  #app .center-box .store-root .store-toolbar.orders + .table-shell { margin-top: calc(23 * var(--list-unit)); }
+  #app .center-box .billing-root + .page-actions:not(.mobile-only) { margin-top: calc(10 * var(--list-unit)); }
+  #app .center-box .tickets-action-row { margin-top: calc(-4 * var(--list-unit)); }
+}
+
+/* Keep the mobile 20:40 proportion on both sides of a footer, including
+   when the wide layout scales the controls or reaches their height cap. */
+:root {
+  --sb-action-height: clamp(40px, 38 * var(--speedbox-ui-unit, 1px), 56px);
+  --sb-action-inset: calc(var(--sb-action-height) / 2);
+}
+/* Node and tunnel navigation use the panel's uncapped button height. */
+.speedbox-infrastructure-overlay .infrastructure-modal:has(.node-editor-footer, .network-navigation) {
+  --sb-action-inset: max(20px, 19 * var(--speedbox-ui-unit, 1px));
+}
+
+/* Request actions are inside .edit-form, deposit actions follow it.
+   Both use one gap between the last field and the actions. */
+.modal-backdrop .create-modal > .final-result1:has(.actions-row) {
+  padding-block: var(--sb-action-inset) !important;
+  row-gap: var(--sb-action-inset) !important;
+}
+.modal-backdrop .create-modal > .final-result1:has(.actions-row) > .edit-form {
+  margin-block: 0 !important;
+}
+.modal-backdrop .create-modal .edit-form:has(> .actions-row) {
+  row-gap: var(--sb-action-inset) !important;
+}
+.modal-backdrop .create-modal :is(.final-result1,.edit-form) > .actions-row {
+  margin-block: 0 !important;
+}
+.modal-backdrop .create-modal .actions-row > .edit-input {
+  width: 100% !important;
+  margin-block: 0 !important;
+  gap: var(--sb-action-gap, 8px) !important;
+}
+
+.user-list-filter-overlay .user-list-filter-dialog .modal-fields > .user-list-filter-actions {
+  margin-top: 0 !important;
+}
+.modal-backdrop .create-modal .final-result2:has(+ .paired-actions) > .form-row:last-child,
+.modal-backdrop .create-modal .edit-form > .strategy-row:has(+ .actions-row) {
+  margin-bottom: 0 !important;
+}
+.modal-backdrop .create-modal .edit-form .actions-row > .edit-input {
+  height: auto;
+}
+.modal-backdrop .create-modal .actions-row > .edit-label:empty { display: none; }
+.modal-backdrop .create-modal .ticket-final-box > .reply-actions {
+  margin-top: 6px;
+}
+.modal-backdrop .create-modal .reply-box > .reply-actions,
+:root .modal-backdrop .create-modal > .paired-actions.view-bulk-actions,
+.modal-backdrop .create-modal > .paired-actions,
+.speedbox-infrastructure-overlay .modal-body .form-actions {
+  margin-top: var(--sb-action-inset) !important;
+}
+.modal-backdrop .create-modal:not(.campaign-modal) :is(.modal-actions,.modal-actions-row,.create-actions,.reply-actions)
+    > .btn-create-user1:only-child {
+  width: min(214px,100%) !important;
+  min-height: 40px;
+  box-sizing: border-box;
+  margin: 0 auto !important;
+}
+.modal-backdrop .create-modal > .back-button,
+.user-list-filter-overlay .user-list-filter-footer {
+  margin-top: 15px !important;
+}
+.modal-backdrop .create-modal > .back-button > a { margin-block: 0 !important; }
+
+/* Form footers only. Leave input accessories and tab strips alone. */
+:is(.modal-backdrop, .speedbox-infrastructure-overlay)
+    :is(.create-modal .actions-row > .edit-input, .reply-actions, .section-content .row-inline, .user-list-filter-actions,
+        .credential-actions, .card-instant-actions, .crypto-actions-top,
+        .form-actions:not(.node-editor-footer),
+        .wg-profile-actions, .sms-device-actions):has(> button + button) {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+:is(.modal-backdrop, .speedbox-infrastructure-overlay)
+    :is(.actions-row > .edit-input, .reply-actions, .section-content .row-inline, .user-list-filter-actions,
+        .credential-actions, .card-instant-actions, .crypto-actions-top, .form-actions,
+        .wg-profile-actions, .sms-device-actions):has(> button:nth-child(3):last-child) {
+  grid-template-columns: repeat(3,minmax(0,1fr));
+}
+:is(.modal-backdrop, .speedbox-infrastructure-overlay)
+    :is(.create-modal .actions-row > .edit-input, .reply-actions, .section-content .row-inline, .user-list-filter-actions,
+        .credential-actions, .card-instant-actions, .crypto-actions-top,
+        .form-actions:not(.node-editor-footer), .wg-profile-actions,
+        .sms-device-actions):has(> button + button) > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: max(40px,calc(38 * var(--speedbox-ui-unit,1px))) !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 6px 5px !important;
+  white-space: normal;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+/* Account actions, editors and confirmation dialogs can use a form,
+   a plain modal body, or a footer immediately after the content. */
+.speedbox-infrastructure-overlay .infrastructure-modal :is(
+    .form-actions:not(.node-editor-footer,.network-navigation):has(> button:first-child + button:last-child),
+    .user-list-filter-actions) {
+  width: 100% !important;
+  max-width: none;
+  gap: var(--sb-action-gap, 8px) !important;
+  margin-inline: auto !important;
+}
+/* The date picker must shrink with the grid on narrow phones. */
+@media (max-width: 389px) {
+  .speedbox-infrastructure-overlay .account-edit-grid > label:has(.vpd-main),
+  .speedbox-infrastructure-overlay .account-edit-grid .vpd-main {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .speedbox-infrastructure-overlay .account-edit-grid .account-date-input {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+}
+.speedbox-infrastructure-overlay .account-operation-modal .operation-footer {
+  margin-block: var(--sb-action-inset) 0 !important;
+}
+.speedbox-infrastructure-overlay .account-operation-modal .operation-footer > .cancel {
+  order: 1;
+}
+.speedbox-infrastructure-overlay .user-list-filter-dialog .modal-fields {
+  row-gap: var(--sb-action-inset) !important;
+  padding-block: var(--sb-action-inset) !important;
+}
+
+/* Standalone dismissals follow the user viewer's compact, padded link.
+   Do not let the narrow horizontal padding of paired controls reach them. */
+body .speedbox-infrastructure-overlay :is(
+    .form-actions > .button.cancel:only-child,
+    .user-list-filter-footer > .button.cancel:only-child,
+    .speedbox-history-back > button:only-child) {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  min-width: 0;
+  min-height: 0 !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: calc(8 * var(--speedbox-ui-unit, 1px)) calc(20 * var(--speedbox-ui-unit, 1px)) !important;
+  font-size: calc(12 * var(--speedbox-ui-unit, 1px)) !important;
+  font-weight: 300 !important;
+  line-height: 1.5 !important;
+  white-space: nowrap;
+  border-radius: var(--sb-form-radius) !important;
+  box-sizing: border-box;
+}
+
+.speedbox-infrastructure-overlay .node-modal .node-protocol-head > .field {
+  width: 100% !important;
+  min-width: 0;
+}
+
+/* Desktop form-input rules can stretch the hidden native control past the card. */
+@media (min-width: 768px) {
+  .speedbox-infrastructure-overlay .modal-body .invoice-custom-select > select.infrastructure-native-select[aria-hidden="true"] {
+    width: 1px !important;
+    height: 1px !important;
+    min-width: 0 !important;
+  }
+}
+
+.speedbox-infrastructure-overlay .node-modal .form-actions.node-editor-footer {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--sb-action-gap, 8px);
+  width: 100%;
+}
+.speedbox-infrastructure-overlay .node-modal .node-editor-footer .node-footer-spacer { display: none; }
+.speedbox-infrastructure-overlay .node-modal .node-editor-footer > button {
+  width: 100%;
+  min-width: 0;
+  min-height: max(40px, calc(38 * var(--speedbox-ui-unit,1px)));
+  height: auto;
+  margin: 0;
+  padding: 5px 3px;
+  white-space: normal;
+  line-height: 1.45;
+  justify-content: center;
+}
+
+/* Keep creation choices together and Back/Cancel together. During a test the
+   extra Stop control occupies the middle row without displacing either pair. */
+.speedbox-infrastructure-overlay .tunnel-modal .modal-body .form-actions.network-navigation {
+  gap: 8px;
+  direction: rtl;
+}
+.speedbox-infrastructure-overlay .tunnel-modal .network-navigation > [data-cancel-network-test] {
+  grid-column: 1 / -1;
+}
+@media (min-width: 768px) {
+  .speedbox-infrastructure-overlay .tunnel-modal .form-actions.network-navigation:has(> button:nth-child(4):last-child) {
+    grid-template-columns: repeat(4,minmax(0,1fr));
+  }
+}
+@media (max-width: 359px) {
+  .speedbox-infrastructure-overlay .tunnel-modal .form-actions.network-navigation > .button {
+    font-size: 11px;
+    padding-inline: 1px !important;
+  }
+}
+@media (max-width: 768px) {
+  .modal-backdrop .create-modal :is(.modal-actions,.modal-actions-row,.create-actions)
+      > :is(.btn-create-user1,.btn-create-user):only-child:not(.store-file-action > button,.refund-submit > button) {
+    width: min(214px,100%) !important;
+    max-width: 100% !important;
+    min-width: 0;
+    box-sizing: border-box;
+    min-height: 40px;
+    margin-inline: auto;
+    padding-inline: 8px !important;
+    justify-content: center;
+  }
+  .speedbox-infrastructure-overlay .node-modal .form-actions.node-editor-footer {
+    grid-template-columns: 1.25fr .8fr 1fr;
+  }
+}
+
+/* Settings lists and representative announcements share the same mobile inset. */
+@media(max-width: 768px) {
+  #app .center-box .billing-root + .announce-list .announce-card {
+    box-sizing: border-box;
+    width: 92%;
+    margin-inline: auto;
+  }
+  #app .center-box .speedbox-infrastructure.offer-workspace { padding-inline: 4%; }
+  #app .center-box .tunnel-grid.offer-grid { grid-template-columns: minmax(0,1fr); }
+  dialog.guide-editor-dialog .guide-footer {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0,1fr);
+    align-items: stretch;
+    gap: 8px;
+  }
+  .guide-editor-dialog .guide-footer .guide-footer-button,
+  #app .guide-row .guide-row-actions > button {
+    min-height: 40px;
+    min-width: 0;
+    padding-inline: 4px;
+    white-space: normal;
+    line-height: 1.45;
+  }
+  #app .releases-table .tr.simple .td.actions > button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding-inline: 5px;
+    white-space: normal;
+  }
+}
+@media(max-width: 768px) {
+  #app .center-box .settings-final:has(.settings-stack) {
+    box-sizing: border-box;
+    width: 100%;
+    padding-inline: 4%;
+  }
+  #app .center-box .settings-final .settings-stack,
+  #app .center-box .settings-final .settings-stack > .settings-card {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* Long filenames must not expand the editor past its mobile frame. */
+@media (max-width: 768px) {
+  .create-modal .final-result2:has(#tutorial-app-icon) {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    grid-template-columns: minmax(0,1fr);
+    padding-inline: 12px;
+  }
+  .create-modal .final-result2:has(#tutorial-app-icon) :is(.modal-body,.form-row,.file-picker,.file-inline,.file-box,.inp1) {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Keep the bottom inset equal to the space above the controls. */
+.modal-backdrop .create-modal:has(> .paired-actions:not(.create-actions)),
+.modal-backdrop .create-modal:has(> .final-result1 .actions-row),
+.modal-backdrop .create-modal:has(> #store-editor.order-summary),
+.speedbox-infrastructure-overlay .infrastructure-modal:has(.form-actions, .user-list-filter-footer, .speedbox-history-back) {
+  padding-bottom: var(--sb-action-inset) !important;
+}
+.speedbox-infrastructure-overlay .infrastructure-modal :is(.user-list-filter-footer,.speedbox-history-back) {
+  margin-top: var(--sb-action-inset) !important;
+}
+
+/* Editable forms share the two equal action columns used by infrastructure. */
+.modal-backdrop .create-modal .paired-actions {
+  display: grid !important;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  direction: rtl;
+  align-items: stretch;
+  justify-content: center;
+  gap: var(--sb-action-gap, 8px) !important;
+  width: 100% !important;
+  box-sizing: border-box;
+  margin-inline: auto !important;
+}
+.modal-backdrop .create-modal > :is(.final-result1,.final-result2):has(+ .paired-actions) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+:root body .modal-backdrop .create-modal[data-v-e47768ba]:has(> .final-result2:not(.final-result2--create)) {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  min-width: 0;
+  width: min(92vw, calc(510 * var(--speedbox-ui-unit, 1px)));
+}
+.create-modal[data-v-e47768ba] > .final-result2:not(.final-result2--create) {
+  box-sizing: border-box;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+:root body .create-modal[data-v-e47768ba] > .final-result2:not(.final-result2--create) .edit-form {
+  width: 100%;
+  min-width: 0;
+  max-width: none !important;
+  margin: 0;
+}
+:root:root body .modal-backdrop .create-modal[data-v-e47768ba] .edit-form:has(#ps-mode) {
+  width: 100%;
+}
+:root:root body .create-modal[data-v-e47768ba] .edit-form:has(#ps-mode) > .edit-row:has(#ps-mode) + .price-box,
+:root:root body .create-modal[data-v-e47768ba] .edit-form:has(#ps-mode) > .edit-row--note > div > .price-box:first-child {
+  margin-top: 0 !important;
+}
+:root body .create-modal[data-v-e47768ba] .edit-form .ban-row {
+  gap: calc(18 * var(--speedbox-ui-unit, 1px));
+}
+@media (max-width: 380px) {
+  .create-modal[data-v-e47768ba]:has(> .final-result2:not(.final-result2--create)) {
+    padding-inline: 16px;
+  }
+  .create-modal[data-v-e47768ba] .segmented .seg-btn {
+    padding-inline: 10px;
+    white-space: nowrap;
+  }
+  .create-modal[data-v-e47768ba] > .final-result2:not(.final-result2--create) {
+    padding-inline: 12px;
+  }
+  .create-modal[data-v-e47768ba] .edit-form:has(#ps-mode) .price-box {
+    padding-inline: 10px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .create-modal[data-v-e47768ba] .edit-form:has(#ps-mode) .price-note {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .create-modal[data-v-e47768ba] .edit-form:has(#ps-mode) .price-box .edit-input {
+    padding-inline: 3px;
+  }
+}
+
+.modal-backdrop .create-modal:is(.account-create-form,.reservation-account-modal) {
+  --account-unit: var(--speedbox-ui-unit, 1px);
+  --account-gap: calc(16 * var(--account-unit));
+  --account-section: calc(20 * var(--account-unit));
+}
+
+:root body .modal-backdrop .create-modal.account-create-form {
+  --account-inset: calc(var(--account-gap) + 1px);
+  display: grid;
+  grid-template-columns: var(--account-inset) minmax(0, 1fr) var(--account-inset);
+  grid-template-rows: [mode] auto [count] auto [code] auto [username] auto
+    [tariff] auto [plans] auto [extra] auto [amount] auto calc(var(--account-section) + 1px) [actions] auto;
+  width: min(calc(460 * var(--account-unit)), 92vw);
+  min-width: 0;
+  box-sizing: border-box;
+  isolation: isolate;
+}
+
+@media (max-width: 480px) {
+  .modal-backdrop .create-modal.account-create-form { padding: 18px; }
+}
+
+.account-create-form::before {
+  content: "";
+  grid-column: 1 / -1;
+  grid-row: mode / actions;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--account-gap);
+  border: 1px solid rgba(0,180,255,.28);
+  background: radial-gradient(120% 120% at 50% -10%,#00a0ff24,transparent 60%),linear-gradient(180deg,#ffffff12,#ffffff0a);
+  box-shadow: 0 6px 18px #00000047,inset 0 1px #ffffff1f;
+}
+
+:root body .modal-backdrop .account-create-form > :not(.creating-overlay,.create-actions) {
+  grid-column: 2;
+  min-width: 0;
+  margin-block: var(--account-gap) 0;
+}
+:root body .modal-backdrop .account-create-form > .create-header {
+  grid-row: mode;
+  margin-top: var(--account-inset);
+}
+:root body .modal-backdrop .account-create-form .segmented { margin-top: 0; }
+.account-create-form > .purchase-amount { grid-row: amount; }
+.account-create-form > .bulk-box { grid-row: count; }
+.account-create-form > .custom-username-box { grid-row: username; }
+.account-create-form > .admin-custom-code-box { grid-row: code; }
+.account-create-form > .account-service-plan-select {
+  grid-row: tariff;
+  width: 100%;
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(12 * var(--account-unit));
+}
+.modal-backdrop .account-create-form > .account-service-plan-select .account-plan-select__trigger bdi {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.modal-backdrop .account-create-form .account-plan-select__native { height: 100%; }
+:root body .modal-backdrop .account-create-form > .bulk-box + .account-service-plan-select {
+  margin-top: calc(var(--account-section) - 6 * var(--account-unit));
+}
+:root body .modal-backdrop .account-create-form > .custom-username-box:has(.custom-username-input) + .account-service-plan-select {
+  margin-top: var(--account-section);
+}
+.account-create-form > :is(.plans-grid,.view-bulk-box) { grid-row: plans; }
+:root body .modal-backdrop .account-create-form > .account-service-plan-select + :is(.plans-grid,.view-bulk-box) {
+  margin-top: var(--account-section) !important;
+}
+.account-create-form > .plans-grid > .plan-test { grid-column: 1 / -1; }
+.account-create-form > .plans-grid + .plans-grid,
+.account-create-form > .traffic-minimum-hint { grid-row: extra; }
+body .modal-backdrop .create-modal.account-create-form > .paired-actions.create-actions {
+  grid-row: actions;
+  grid-column: 1 / -1;
+  margin: calc(18 * var(--account-unit)) 0 0 !important;
+}
+
+:root body .modal-backdrop .create-modal .account-renew-pane > .plans-grid,
+:root body .modal-backdrop .create-modal.account-create-form > .plans-grid {
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--account-gap);
+}
+:root body .modal-backdrop .create-modal.account-create-form > .plans-grid > .btn,
+:root body .modal-backdrop .create-modal .account-renew-pane > .plans-grid > .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: calc(40 * var(--account-unit));
+  box-sizing: border-box;
+  margin: 0;
+  padding: calc(10 * var(--account-unit)) calc(5 * var(--account-unit));
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root body .modal-backdrop .create-modal :is(.account-renew-pane,.account-topup-pane) > :is(.account-plan-select,.reservation-purchase-notice) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.reservation-account-modal .account-topup-pane { row-gap: var(--account-gap); }
+.reservation-account-modal .account-topup-pane > :is(.account-plan-select,.reservation-purchase-notice,.view-bulk-box,.traffic-minimum-hint) {
+  margin: 0 auto !important;
+}
+.reservation-account-modal .account-topup-pane .bulk-label { margin-top: -7px; }
+
+/* The grid already contributes one content gap above the order controls. */
+#store-editor.order-summary {
+  --order-content-gap: 12px;
+  row-gap: var(--order-content-gap);
+  padding-block: var(--sb-action-inset);
+}
+#store-editor.order-summary > :is(.store-guide,p,.modal-actions) {
+  margin-block: 0 !important;
+}
+#store-editor.order-summary > :is(.delivery-actions,.modal-actions,.store-hide),
+#store-editor.order-summary > .store-unit:not(.store-unit + .store-unit) {
+  margin-top: calc(var(--sb-action-inset) - var(--order-content-gap)) !important;
+}
+#store-editor.order-summary > .refund-submit > button { margin: 0 !important; }
+#store-editor.order-summary > :is(.modal-actions,.delivery-actions) {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+}
+.modal-backdrop .create-modal > .final-result1:has(.actions-row) ~ .back-button,
+.modal-backdrop .create-modal > #store-editor.order-summary + .back-button {
+  margin-top: var(--sb-action-inset) !important;
+}
+.modal-backdrop .create-modal .paired-actions > button {
+  box-sizing: border-box;
+  margin: 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto !important;
+  white-space: normal;
+  text-wrap: balance;
+}
+.modal-backdrop .create-modal .form-cancel {
+  appearance: none;
+  background: #731b1b;
+  border: 1px solid #ffffff59;
+  color: #fff;
+  cursor: pointer;
+  font: 700 12px/1.5 "Vazirmatn Variable",Vazirmatn,sans-serif;
+}
+.modal-backdrop .create-modal .form-cancel:disabled { opacity: .5; cursor: default; }
+.modal-backdrop .create-modal .form-cancel:enabled:hover { background: #942525; }
+
+/* Center the label itself. Several older desktop skins add 54px on each side. */
+.modal-backdrop .create-modal :is(.paired-actions,.modal-actions,.modal-actions-row,.create-actions,
+    .reply-actions,.actions-row .edit-input,.campaign-report-feedback,.partner-modal-tools) > button:not(.store-secret),
+.speedbox-infrastructure-overlay .form-actions > button,
+.user-list-filter-overlay .user-list-filter-actions > button {
+  display: inline-flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  text-align: center !important;
+  min-height: max(40px,calc(38 * var(--speedbox-ui-unit,1px))) !important;
+  padding: 6px 5px !important;
+  line-height: 1.5 !important;
+  box-sizing: border-box;
+}
+.modal-backdrop .create-modal > .back-button > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+/* Scale labels and inter-button gaps independently from the form width. */
+@media (min-width: 768px) {
+  :root {
+    --sb-action-gap: clamp(8px, .6vw, 12px);
+    --sb-action-font: clamp(12px, 12 * var(--speedbox-ui-unit, 1px), 18px);
+  }
+
+  .topup-root :is(.crypto-actions-top,.card-instant-actions),
+  #store-editor .delivery-actions {
+    gap: var(--sb-action-gap) !important;
+  }
+  #app .offer-card .offer-footer > .button,
+  #store-editor .store-unit > .panel-add-step {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :is(.modal-backdrop .create-modal > .paired-actions,
+      .modal-backdrop .create-modal .actions-row > .edit-input,
+      .speedbox-infrastructure-overlay .infrastructure-modal .form-actions:not(.node-editor-footer,.network-navigation):has(> button:first-child + button:last-child),
+      .user-list-filter-overlay .user-list-filter-actions,
+      .topup-root .card-instant-actions, .topup-root .crypto-actions-top,
+      .offer-card .offer-footer, #store-editor .refund-submit, #store-editor .store-file-action,
+      #store-editor .delivery-actions) > button,
+  #store-editor :is(.store-unit > .panel-add-step,.store-hide),
+  #app .topup-root .crypto-actions > .btn-cancel-order {
+    font-size: var(--sb-action-font) !important;
+    min-height: var(--sb-action-height) !important;
+    height: auto !important;
+    min-width: 0;
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.5;
+    box-sizing: border-box;
+  }
+}
+
+/* Shared corner sizes at the 1366px baseline. Keep inheritance across
+   teleported forms and the existing scale on wider screens. */
+:root {
+  --sb-label-radius: calc(8 * var(--speedbox-ui-unit, 1px));
+  --sb-action-radius: calc(10 * var(--speedbox-ui-unit, 1px));
+  --sb-form-radius: calc(12 * var(--speedbox-ui-unit, 1px));
+  --sb-card-action-radius: 13px;
+}
+
+/* Text labels only. Numeric counters, connection dots, reservation icons,
+   switches and progress tracks have independent shapes. */
+body :is(.badge, .chip, .code-badge, .code-badge1, .percent-badge, .expiry-badge,
+    .account-plan-badge, .account-service-badge, .speedbox-online-count,
+    .userbot-group-title, .sms-event-status, .crypto-status-pill, .card-instant-status,
+    .update-version-badge, .protocol-badge, .node-id-badge, .plan-service-badge,
+    .emergency-client-tag, .network-engine-badge, .tunnel-badge, .engine-health-badge),
+body .payment-access-row > .partner-access-badge,
+body :is(.reset-log-tags, .file-list, .crypto-billing-meta) > :is(span,code) {
+  border-radius: var(--sb-label-radius) !important;
+}
+
+/* Toolbar controls and compact rows (including the two-column access list). */
+#app :is(.page-actions, .toolbar) > :is(.btn-create-user, .btn-create-user2, .button.primary),
+#app :is(.tunnel-refresh, .emergency-actions > .button, .two-columns .machine-top .actions > .button),
+#app .tunnel-card > footer .button,
+#app .releases-box .td.actions > button,
+#app .settings-card .btn-create-user1.btn-alt,
+#app .userbot-webhook-actions > .btn-alt,
+#app .sms-device-actions > .sms-btn,
+#app .sms-platform-card > .sms-btn,
+#app .offer-footer > .button {
+  border-radius: var(--sb-action-radius);
+}
+
+/* Keep table actions on the same scale as the wide-screen toolbar. */
+@media (min-width: 1367px) {
+  #app .users-table .user-row-actions > .view-btn,
+  body .panel-record-actions:not(.panel-record-actions--mobile) > button {
+    border-radius: var(--sb-action-radius) !important;
+  }
+}
+
+/* An action on a card is larger than an action in a compact table row. */
+@media (max-width: 768px) {
+  #app .sms-device-actions > .sms-btn,
+  #app .sms-platform-card > .sms-btn,
+  #app .offer-footer > .button,
+  #app .guide-row-actions > .panel-row-action {
+    border-radius: var(--sb-card-action-radius);
+  }
+}
+
+/* Modal actions, including nested order details. The order list itself
+   still uses table/card actions. Do not style selects or icon controls. */
+body .modal-backdrop .create-modal :is(.paired-actions,.modal-actions,.modal-actions-row,.create-actions,
+    .reply-actions,.actions-row .edit-input,.campaign-report-feedback,.partner-modal-tools,
+    .delivery-actions,.refund-submit,.store-file-action,.store-unit,.back-button,.view-actions-row)
+    > :is(button,a):not(.store-secret,.link),
+body .modal-backdrop .create-modal :is(.store-hide,.view-action-btn,.row-inline .btn-mini,.panel-add-step),
+body :is(.account-operation-modal .operation-footer,.user-list-filter-actions,.user-list-filter-footer,
+    .guide-footer,.card-instant-actions,.topup-root .rb-actions,.card-save-actions,.create-release-box .form-actions)
+    > :is(button,a),
+body .speedbox-infrastructure-overlay .button:not(.seg-btn),
+body :is(.btn-submit-charge,.sms-events-modal .sms-btn,.guide-add-step > button) {
+  border-radius: var(--sb-form-radius) !important;
+}
+
+#app .theme-page > .theme-summary {
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, .12);
+  margin-bottom: 16px;
+}
+@media (max-width: 759px) {
+  #app .theme-page > .theme-summary {
+    padding-bottom: 9px;
+    margin-bottom: 12px;
+  }
+}
+
+/* Account lists only. Match the table and mobile cards in both panels. */
+#app .center-box :is(.reservation-users-table, .reservation-mobile-users) {
+  --account-unit: var(--speedbox-ui-unit, 1px);
+  --account-label-height: calc(24 * var(--account-unit));
+  --account-icon-size: calc(11 * var(--account-unit));
+}
+
+#app .center-box :is(.reservation-users-table, .reservation-mobile-users)
+    :is(.speedbox-online-count, .badge, .account-plan-badge, .account-service-badge, .expiry-badge) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  text-align: center;
+  box-sizing: border-box;
+  min-height: var(--account-label-height);
+  min-width: 0;
+  gap: calc(5 * var(--account-unit));
+  padding: 0 calc(8 * var(--account-unit)) !important;
+  font-size: calc(10 * var(--account-unit)) !important;
+  line-height: 1.5 !important;
+}
+
+/* Preserve wrapping for long plan names on cards. */
+#app .center-box .reservation-mobile-users .mobile-info-box .account-plan-badge:not(.account-service-plan-badge) {
+  padding-block: calc(3 * var(--account-unit)) !important;
+}
+
+#app .center-box :is(.reservation-users-table, .reservation-mobile-users)
+    :is(.speedbox-online-count, .expiry-badge, .account-service-badge) > bdi {
+  font-size: inherit;
+  line-height: inherit;
+  transform: none;
+}
+#app .center-box :is(.reservation-users-table, .reservation-mobile-users)
+    :is(.speedbox-online-count, .badge, .expiry-badge) > :is(i, .reservation-marker) {
+  flex: none;
+  font-size: var(--account-icon-size) !important;
+  line-height: 1;
+}
+#app .center-box :is(.reservation-users-table, .reservation-mobile-users) .expiry-badge .reservation-marker {
+  width: var(--account-icon-size);
+  height: var(--account-icon-size);
+}
+
+#app :is(.reservation-users-table, .reservation-mobile-users) .expiry-badge:is(.expiring-red, .expire-red) {
+  box-shadow: 0 0 10px rgba(218, 114, 98, .7);
+}
+#app :is(.reservation-users-table, .reservation-mobile-users) .expiry-badge.expire-red {
+  background: linear-gradient(180deg, rgba(255, 18, 28, .57), rgba(200, 0, 8, .27));
+}
+
+/* The expiry date needs extra space when a reservation icon is present. */
+@media (max-width: 768px) {
+  #app .reservation-mobile-users .mobile-card-body {
+    container: user-info / inline-size;
+  }
+  #app .reservation-mobile-users .mobile-expiry-box {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 3px;
+  }
+  @container user-info (width < 292px) {
+    #app .reservation-mobile-users .mobile-info-box:has(+ .mobile-expiry-box .reservation-marker),
+    #app .reservation-mobile-users .mobile-expiry-box:has(.reservation-marker) {
+      grid-column: 1 / -1;
+    }
+  }
+  @container user-info (width < 260px) {
+    #app .reservation-mobile-users .mobile-info-box:has(+ .mobile-expiry-box),
+    #app .reservation-mobile-users .mobile-expiry-box {
+      grid-column: 1 / -1;
+    }
+  }
+}

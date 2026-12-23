@@ -47,12 +47,12 @@ class RunTunnelReconfigure implements ShouldQueue,ShouldBeEncrypted
             $p['old_settings']=$t->settings;$p['old_name']=$t->name;
             $op->update(['payload'=>$p]);
         }
+        $candidate=clone $t;$candidate->forceFill($p['method']);
         if($phase==='ensure' && empty($p['origin_upgraded'])) {
-            $p['settings']=\App\Services\TrustedTunnelOrigin::upgrade($t,$p['settings']);
+            $p['settings']=\App\Services\TrustedTunnelOrigin::upgrade($candidate,$p['settings']);
             $p['origin_upgraded']=true;$op->update(['payload'=>$p]);
         }
         if(!str_starts_with($phase,'rollback') && !in_array($phase,['cleanup-failed','commit'],true) && $op->deadline->isPast())throw new \RuntimeException('deadline');
-        $candidate=clone $t;$candidate->forceFill($p['method']);
         if($phase==='ensure') {
             if(isset($sides[$i])){$remote->ensure($servers[$sides[$i]]);
                 if(\App\Services\BackpackManaged::supported($candidate->transport))$remote->prepareManaged($servers[$sides[$i]],$candidate->transport,$sides[$i]==='iran'?'server':'client');
@@ -74,7 +74,8 @@ class RunTunnelReconfigure implements ShouldQueue,ShouldBeEncrypted
         }
         if($phase==='reserve') {
             if(isset($sides[$i])) {
-                $side=$sides[$i];$ports=[...$manager->reservedPorts($servers[$side]),(int)$p['settings']['tunnel_port']];
+                $side=$sides[$i];$ports=$manager->reservedPorts($servers[$side]);
+                if (!empty($p['settings']['tunnel_port'])) $ports[]=(int)$p['settings']['tunnel_port'];
                 if(\App\Services\BackpackManaged::supported($candidate->transport))$ports[]=40000+(int)$t->subnet;
                 if(!empty($p['settings']['source_identity_port']))$ports[]=(int)$p['settings']['source_identity_port'];
                 foreach($p['settings']['mappings'] as $map)$ports[]=(int)$map[$side==='iran'?'public_port':'target_port'];
@@ -170,6 +171,15 @@ class RunTunnelReconfigure implements ShouldQueue,ShouldBeEncrypted
             $message=$failed?'تغییر روش کامل نشد؛ بازگردانی یکی از دو سرور نیازمند بررسی است.':'تغییر روش تأیید نشد؛ تنظیمات قبلی بازگردانده شد.';
             $state=$failed?'needs_review':((empty($r['iran']['active'])&&empty($r['foreign']['active']))?'stopped':($this->connected($r,[...$p,'settings'=>$t->settings])?'connected':'checking'));
             $t->update(['status'=>$state,'remote_status'=>$r,'message'=>$message]);
+            if (!$failed && ($p['settings']['source_identity_mode'] ?? '') === 'proxy-v2'
+                && $op->deadline->gt(now()->addSeconds(150))) {
+                $p['settings']['source_identity_mode'] = 'origin';
+                unset($p['policy_changed'], $p['policy_restored'], $p['rollback_attempts'],
+                    $p['rollback_errors'], $p['restored_status'], $p['activated_at']);
+                $this->next($op,[...$p,'phase'=>'stop','index'=>0],
+                    'مسیر خصوصی تأیید نشد؛ در حال تغییر روش با مسیر Origin…',35);
+                return;
+            }
             $op->update(['result'=>['rollback'=>array_map(fn($side)=>!isset($p['rollback_errors'][$side]),array_combine($sides,$sides)),'node_policy'=>!isset($p['rollback_errors']['node_policy']),'servers'=>$r]]);
             $this->next($op,[...$p,'phase'=>'cleanup-failed','index'=>0],$message,95);return;
         }

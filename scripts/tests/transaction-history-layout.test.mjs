@@ -23,7 +23,7 @@ for (const role of ['admin', 'representative', 'billing', 'invoices']) {
   const ui = await loadSourceUi(dom);
   win.__SPEEDBOX_USE_MOBILE__ = () => ui.Vue.ref(true);
   win.__SPEEDBOX_RENDER_NATIVE_SELECT__ = props => ui.Vue.h('select', { value: props.value }, []);
-  ui.http.get = async url => ({ data: url.includes('transactions') ? rows : { data: [], user: {}, plan_groups: [], groups: [], volume_groups: [] } });
+  ui.http.get = async url => ({ data: url.endsWith('panel-codes') ? ['R12'] : url.includes('transactions') ? rows : { data: [], user: {}, plan_groups: [], groups: [], volume_groups: [] } });
   ui.http.post = async () => { throw Error('This layout test must not mutate accounts'); };
   const app = ui.Vue.createApp({ admin: ui.Users, representative: ui.Panel, billing: ui.Billing, invoices: ui.Invoices }[role], { role: role === 'admin' ? 1 : 2, userCode: 'rep' });
   const errors = []; app.config.errorHandler = error => errors.push(error.message); app.use(ui.router);

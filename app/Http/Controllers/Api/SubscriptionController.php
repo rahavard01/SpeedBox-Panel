@@ -12,6 +12,7 @@ use App\Services\Plugin\InterceptResponseException;
 use App\Services\RuntimeSetting;
 use App\Services\SubscriptionFilter;
 use App\Services\SubscriptionResetDay;
+use App\Services\UserBot\UserBotPublicLink;
 use App\Support\JalaliDateFormatter;
 use App\Support\ProtocolManager;
 use App\Utils\Helper;
@@ -33,7 +34,8 @@ class SubscriptionController extends Controller
         if (!is_string($token)) return $this->tokenError('token is error');
         $user = SubscriptionAccount::where('token', $token)->first();
         if (!$user) return $this->tokenError('token is error');
-        if (($user->service_type ?? 'v2ray') === 'anyconnect') return $this->portal($request, $user);
+        if (($user->service_type ?? 'v2ray') === 'openvpn') return $this->openVpn($request,$user);
+        if (in_array($user->service_type ?? 'v2ray', ['anyconnect', 'ikev2', 'l2tp', 'outline', 'smartdns'], true)) return $this->portal($request, $user);
         if(($user->service_type??'v2ray')==='wireguard') return $this->wireGuard($request,$user);
 
         try {
@@ -67,7 +69,8 @@ class SubscriptionController extends Controller
         try {
             return $this->withUser($request, $user, function () use ($request, $user, $servers) {
                 $this->validateInput($request);
-                if (($user->service_type ?? 'v2ray') === 'anyconnect') return $this->portal($request, $user);
+                if (($user->service_type ?? 'v2ray') === 'openvpn') return $this->openVpn($request,$user);
+                if (in_array($user->service_type ?? 'v2ray', ['anyconnect', 'ikev2', 'l2tp', 'outline', 'smartdns'], true)) return $this->portal($request, $user);
                 if(($user->service_type??'v2ray')==='wireguard') return $this->wireGuard($request,$user);
                 if ($servers === null) {
                     $servers = $this->serversFor($user);
@@ -206,6 +209,16 @@ class SubscriptionController extends Controller
         return $this->portal($request,$user);
     }
 
+    private function openVpn(Request $request, SubscriptionAccount $user)
+    {
+        if ($request->boolean('download')) {
+            $data = $request->validate(['openvpn_profile'=>'required|integer|min:1']);
+            $profile = \App\Models\OpenVpnProfile::where('user_id',$user->id)->findOrFail($data['openvpn_profile']);
+            return app(\App\Services\OpenVpnService::class)->profileFile($user,$profile);
+        }
+        return $this->portal($request,$user);
+    }
+
     private function portal(Request $request, SubscriptionAccount $user)
     {
         $used = max(0, (int) $user->u + (int) $user->d);
@@ -216,24 +229,50 @@ class SubscriptionController extends Controller
         // Request::url() loses ?token= on the legacy endpoint.
         $url = Helper::getSubscribeUrl((string) $user->token);
         $writer = new \BaconQrCode\Writer(new \BaconQrCode\Renderer\ImageRenderer(new \BaconQrCode\Renderer\RendererStyle\RendererStyle(256), new \BaconQrCode\Renderer\Image\SvgImageBackEnd()));
+        $countries = in_array($user->service_type,['wireguard','openvpn','outline'],true)
+            ? \App\Services\VpnCountries::names($user) : [];
+        $selectedCountry = $request->integer('country');
+        if ($countries && $selectedCountry) $user = \App\Services\VpnCountries::choose($user,$selectedCountry);
+        $deliver = !$countries || $selectedCountry;
         $wireguard=[];
-        if(($user->service_type??'v2ray')==='wireguard') {
+        if($deliver && ($user->service_type??'v2ray')==='wireguard' && $user->wireguard_instance_id) {
             foreach(app(\App\Services\WireGuardService::class)->profiles($user) as $peer) {
                 try {$conf=app(\App\Services\WireGuardService::class)->config($user,$peer);} catch(\Symfony\Component\HttpKernel\Exception\HttpException $e) { continue; }
                 $wireguard[]=['name'=>'دستگاه '.app(\App\Services\WireGuardService::class)->profileNumber($peer),'download'=>$url.(str_contains($url,'?')?'&':'?').'download=1&wireguard_peer='.$peer->id,'qr'=>base64_encode($writer->writeString($conf))];
             }
         }
+        $openvpn = [];
+        if ($deliver && ($user->service_type ?? 'v2ray') === 'openvpn') {
+            foreach (app(\App\Services\OpenVpnService::class)->profiles($user) as $profile) {
+                $openvpn[] = ['device'=>$profile->device,'download'=>$url.(str_contains($url,'?')?'&':'?').'download=1&openvpn_profile='.$profile->id];
+            }
+        }
+        $smartDns = ($user->service_type ?? 'v2ray') === 'smartdns';
+        $dns = $smartDns ? app(\App\Services\SmartDnsService::class)->details($user) : null;
+        $outline = $deliver && ($user->service_type ?? 'v2ray') === 'outline'
+            ? app(\App\Services\OutlineService::class)->credentials($user) : collect();
+        $owner = \App\Services\PanelAccountOwnership::owner((string) $user->email);
         return response()->view('client.subscribe', [
+            'theme' => \App\Services\SubscriptionTheme::resolve($owner->subscription_theme ?? null),
+            'connection_guides' => app(\App\Services\SubscriptionConnectionGuides::class)
+                ->forSubscription($user->service_type ?? 'v2ray'),
+            'telegram_bot_url' => app(UserBotPublicLink::class)->forOwner($owner),
+            'countries' => $countries, 'selectedCountry'=>$selectedCountry,
+            'outline_keys' => $outline,
+            'ipsec_connection' => \App\Services\IpsecService::type($user)
+                ? app(\App\Services\IpsecService::class)->credentials($user) : null,
+            'smart_dns' => $dns, 'smart_dns_token' => $smartDns ? $user->token : null,
+            'openvpn_profiles'=>$openvpn,
             'service_type'=>$user->service_type??'v2ray','wireguard_profiles'=>$wireguard,
-            'anyconnect_connection' => ($user->service_type ?? 'v2ray') === 'anyconnect'
+            'anyconnect_connection' => ($user->service_type ?? 'v2ray') === 'anyconnect' && $user->anyconnect_instance_id
                 ? app(\App\Services\AnyConnectService::class)->credentials($user) : null,
             'anyconnect_plan' => ($user->service_type ?? 'v2ray') === 'anyconnect'
                 ? app(\App\Services\AccountTariffResolver::class)->name($user) : null,
             'username' => str_replace(['@', '.com'], ['-', ''], $user->email),
             'reservation' => ($reservation['state'] ?? null) === 'reserved'
                 ? array_intersect_key($reservation, array_flip(['title', 'traffic_label', 'duration_days', 'activation_label'])) : null,
-            'status' => !$user->banned && $remaining > 0 && \App\Services\SubscriptionValidity::unexpired($user->expired_at) ? 'active' : 'inactive',
-            'data_used' => round($used / 1073741824, 2).' GB', 'data_limit' => round($total / 1073741824, 2).' GB',
+            'status' => ($smartDns ? ($dns['subscription_valid'] ?? false) : (!$user->banned && $remaining > 0 && \App\Services\SubscriptionValidity::unexpired($user->expired_at))) ? 'active' : 'inactive',
+            'data_used' => round($used / 1073741824, 2).' GB', 'data_limit' => $smartDns ? 'نامحدود' : round($total / 1073741824, 2).' GB',
             'data_remaining' => round($remaining / 1073741824, 2).' GB', 'usage_percent' => $total ? min(100, round($used / $total * 100, 1)) : 0,
             'expired_date' => \App\Services\SubscriptionValidity::hasExpiry($user->expired_at) ? JalaliDateFormatter::format((int) $user->expired_at, 'Y/m/d') : 'بدون تاریخ انقضا',
             'remaining_days' => $this->remainingCalendarDays($user),
@@ -266,8 +305,11 @@ class SubscriptionController extends Controller
         if ($servers && ($showInfo || $showOnline)) {
             preg_match('/^(\p{Regional_Indicator}{2})/u', $servers[0]['name'] ?? '', $matches);
             $flag = $matches[1] ?? '';
-            $used = round($user->u / 1073741824, 2) + round($user->d / 1073741824, 2);
-            $remaining = round(round($user->transfer_enable / 1073741824, 2) - $used, 2);
+            $quota = (int) $user->transfer_enable;
+            $bytesLeft = $quota - ((int) $user->u + (int) $user->d);
+            $remaining = round(max(0, $bytesLeft) / 1073741824, 2);
+            $warningThreshold = min(intdiv($quota, 5), 10 * 1073741824);
+            $lowTraffic = $bytesLeft > 0 && $bytesLeft <= $warningThreshold;
             $days = $this->remainingDays($user);
             $expiry = \App\Services\SubscriptionValidity::hasExpiry($user->expired_at) ? JalaliDateFormatter::format((int) $user->expired_at, 'Y-m-d') : __('Updating Soon ...');
             $account = str_replace(['@', '.com'], ['-', ''], $user->email);
@@ -288,14 +330,14 @@ class SubscriptionController extends Controller
                 $names[] = "{$flag}🔌 Online : {$online} / ".($limit > 0 ? (string) $limit : '∞');
             }
             $hasReservation = ($reservation['state'] ?? null) === 'reserved';
-            if ($showInfo && $hasReservation && (in_array((string) $days, ['0', '1', '2'], true) || ($remaining > 0 && $remaining <= 1))) {
+            if ($showInfo && $hasReservation && (in_array((string) $days, ['0', '1', '2'], true) || $lowTraffic)) {
                 array_unshift($names, "{$flag}✅ طرح بعدی رزرو شده ✅");
             }
             if ($showInfo && !$hasReservation && in_array((string) $days, ['0', '1', '2'], true)) {
                 array_unshift($names, "{$flag}❌ اکانت شما رو به اتمام است ❌");
             }
-            if ($showInfo && $remaining <= 0) array_unshift($names, "{$flag}⛔ ترافیک شما به اتمام رسید ⛔");
-            elseif ($showInfo && !$hasReservation && $remaining <= 1) array_unshift($names, "{$flag}❌ ترافیک شما رو به اتمام است ❌");
+            if ($showInfo && $quota > 0 && $bytesLeft <= 0) array_unshift($names, "{$flag}⛔ ترافیک شما به اتمام رسید ⛔");
+            elseif ($showInfo && !$hasReservation && $lowTraffic) array_unshift($names, "{$flag}❌ ترافیک شما رو به اتمام است ❌");
             $first = $servers[0];
             $servers = array_merge(array_map(fn ($name) => array_replace($first, ['name' => $name]), $names), $servers);
         }

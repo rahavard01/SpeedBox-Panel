@@ -7,10 +7,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Services\PanelPricingService;
 use App\Services\PartnerTariffAccessService;
+use App\Services\TariffConnectionPolicy;
 
 class TariffsController extends Controller
 {
-    public function show(Request $request, PanelPricingService $pricing, PartnerTariffAccessService $access)
+    public function show(Request $request, PanelPricingService $pricing, PartnerTariffAccessService $access, TariffConnectionPolicy $connections)
     {
         $me = $request->user();
         if (!$me) {
@@ -49,17 +50,21 @@ class TariffsController extends Controller
             ->orderBy('id')
             ->get();
 
-        $tariffGroups = $groups->map(function ($group) use ($plansOrder, $pricing, $panelUser) {
+        $limitsByGroup = $connections->limitsForGroups($groups->pluck('id')->all());
+        $tariffGroups = $groups->map(function ($group) use ($plansOrder, $pricing, $panelUser, $limitsByGroup) {
+            $volume = ($group->group_type ?? 'time') === 'volume';
+            $trafficPlanKey = $volume ? 'volume_gig' : 'gig';
+            $durations = $volume ? [] : $plansOrder;
             $planRows = DB::table('panel_plan')
                 ->where('tariff_group_id', $group->id)
-                ->whereIn('plan_key', array_column($plansOrder, 'key'))
+                ->whereIn('plan_key', [$trafficPlanKey, ...array_column($durations, 'key')])
                 ->where('enable', 1)
                 ->get()
                 ->keyBy('plan_key');
 
             $plansOut = [];
 
-            foreach ($plansOrder as $pl) {
+            foreach ($durations as $pl) {
                 $row = $planRows->get($pl['key']);
 
                 if (!$row) {
@@ -67,19 +72,27 @@ class TariffsController extends Controller
                 }
 
                 $priceStr = $pricing->quoteUnitPrice((int) $panelUser->id, $pl['key'], (int) $group->id);
-                $final = is_null($priceStr) ? null : (int) $priceStr;
+                if ($priceStr === null) {
+                    continue;
+                }
 
                 $plansOut[] = [
                     'key' => $pl['key'],
                     'title' => $pl['title'],
                     'duration_days' => $pl['duration_days'],
-                    'final_price' => $final,
+                    'final_price' => (int) $priceStr,
                     'details' => $row->details ?? null,
                 ];
             }
 
-            $trafficPlanKey = ((string)($group->group_type ?? 'time') === 'volume') ? 'volume_gig' : 'gig';
-            $trafficPriceStr = $pricing->quoteUnitPrice((int) $panelUser->id, $trafficPlanKey, (int) $group->id);
+            $trafficRow = $planRows->get($trafficPlanKey);
+            $trafficPriceStr = $trafficRow
+                ? $pricing->quoteUnitPrice((int) $panelUser->id, $trafficPlanKey, (int) $group->id)
+                : null;
+            $enabledKeys = array_column($plansOut, 'key');
+            if ($volume && $trafficPriceStr !== null) {
+                $enabledKeys[] = $trafficPlanKey;
+            }
 
             return [
                 'id' => (int) $group->id,
@@ -87,17 +100,16 @@ class TariffsController extends Controller
                 'group_type' => (string)($group->group_type ?? 'time'),
                 'service_type'=>$group->service_type??'v2ray',
                 'is_default' => (int) $group->is_default,
+                'plan_enabled' => array_fill_keys($enabledKeys, true),
+                'connection_limits' => array_intersect_key($limitsByGroup[$group->id] ?? [], array_flip($enabledKeys)),
                 'min_traffic_gb' => (string) $group->group_type === 'volume' ? (int) ($group->min_traffic_gb ?? 10) : 1,
                 'traffic' => [
                     'price_per_gb' => is_null($trafficPriceStr) ? null : (int) $trafficPriceStr,
-                    'details' => DB::table('panel_plan')
-                        ->where('tariff_group_id', $group->id)
-                        ->where('plan_key', $trafficPlanKey)
-                        ->value('details'),
+                    'details' => $trafficRow->details ?? null,
                 ],
                 'plans' => $plansOut,
             ];
-        })->values();
+        })->filter(fn ($group) => $group['plans'] || $group['traffic']['price_per_gb'] !== null)->values();
 
         $defaultGroup = $tariffGroups->firstWhere('is_default', 1) ?: $tariffGroups->first();
 

@@ -30,8 +30,8 @@
 :root:root body .pw-toggle[data-v-ffe683ee]{left:calc(10 * var(--speedbox-ui-unit));top:50%;transform:translateY(-50%);width:calc(28 * var(--speedbox-ui-unit));height:calc(28 * var(--speedbox-ui-unit));border-radius:calc(999 * var(--speedbox-ui-unit))}
 :root:root body .save-btn[data-v-ffe683ee]{width:100%;padding:calc(14 * var(--speedbox-ui-unit)) 0;border-radius:calc(14 * var(--speedbox-ui-unit));font-size:calc(14 * var(--speedbox-ui-unit))!important;margin-top:calc(44 * var(--speedbox-ui-unit))}
 :root:root body .back-button a[data-v-ffe683ee]{padding:calc(8 * var(--speedbox-ui-unit)) calc(20 * var(--speedbox-ui-unit));border-radius:calc(12 * var(--speedbox-ui-unit));font-size:calc(12 * var(--speedbox-ui-unit))!important;margin-top:calc(15 * var(--speedbox-ui-unit))}
-:root:root body .create-modal.reservation-account-modal:is(.reservation-admin-modal,.reservation-partner-modal){--reservation-parent-gap:calc(18 * var(--speedbox-ui-unit));width:min(calc(460 * var(--speedbox-ui-unit)),92vw);min-width:0;max-width:min(calc(460 * var(--speedbox-ui-unit)),92vw)}
-:root:root body .create-modal.reservation-account-modal>.final-result{width:100%;grid-template-columns:minmax(0,1fr);row-gap:var(--reservation-parent-gap)}
+:root:root body .create-modal:is(.account-created-modal,.reservation-account-modal:is(.reservation-admin-modal,.reservation-partner-modal)){--reservation-parent-gap:calc(18 * var(--speedbox-ui-unit));width:min(calc(460 * var(--speedbox-ui-unit)),92vw);min-width:0;max-width:min(calc(460 * var(--speedbox-ui-unit)),92vw)}
+:root:root body .create-modal:is(.reservation-account-modal,.account-created-modal)>.final-result{width:100%;grid-template-columns:minmax(0,1fr);row-gap:var(--reservation-parent-gap)}
 :root:root body .reservation-account-modal :is(.final-result,.view-body,.view-body>div,.account-renew-pane,.account-topup-pane){min-width:0;max-width:100%}
 :root:root body .reservation-account-modal .view-body{width:100%}
 :root:root body .reservation-account-modal :is(.account-renew-pane,.account-topup-pane){grid-template-columns:minmax(0,1fr)}
@@ -713,8 +713,6 @@
 :root:root body .userbot-plans-table[data-v-e83b2fce]{width:100%;margin:0 auto calc(6 * var(--speedbox-ui-unit))}
 :root:root body .userbot-head[data-v-e83b2fce],:root:root body .userbot-row[data-v-e83b2fce]{grid-template-columns:minmax(calc(150 * var(--speedbox-ui-unit)),1.1fr) minmax(calc(120 * var(--speedbox-ui-unit)),.8fr) minmax(calc(220 * var(--speedbox-ui-unit)),1.5fr) minmax(calc(80 * var(--speedbox-ui-unit)),.5fr)!important;gap:calc(18 * var(--speedbox-ui-unit))!important}
 :root:root body .userbot-row .td-desc .form-input[data-v-e83b2fce]{width:100%;min-width:0}
-:root:root body .userbot-help-card[data-v-e83b2fce]{width:92%;margin:calc(16 * var(--speedbox-ui-unit)) auto calc(14 * var(--speedbox-ui-unit))}
-:root:root body .help-textarea[data-v-e83b2fce]{min-height:calc(95 * var(--speedbox-ui-unit));height:auto;line-height:1.8;padding:calc(10 * var(--speedbox-ui-unit))}
 :root:root body .userbot-guide-box[data-v-e83b2fce]{width:92%;margin:calc(4 * var(--speedbox-ui-unit)) auto calc(14 * var(--speedbox-ui-unit));padding:calc(12 * var(--speedbox-ui-unit)) calc(18 * var(--speedbox-ui-unit));border-radius:calc(14 * var(--speedbox-ui-unit));font-size:calc(12 * var(--speedbox-ui-unit))!important;line-height:2}
 :root:root body .userbot-guide-title[data-v-e83b2fce]{gap:calc(7 * var(--speedbox-ui-unit));margin-bottom:calc(6 * var(--speedbox-ui-unit));font-size:calc(13 * var(--speedbox-ui-unit))!important}
 :root:root body .userbot-guide-box p[data-v-e83b2fce]{margin:calc(5 * var(--speedbox-ui-unit)) 0 0}
@@ -1113,8 +1111,6 @@
 :root:root body .userbot-plans-table[data-v-f4269ded]{width:100%;margin:0 auto calc(6 * var(--speedbox-ui-unit))}
 :root:root body .userbot-head[data-v-f4269ded],:root:root body .userbot-row[data-v-f4269ded]{grid-template-columns:minmax(calc(150 * var(--speedbox-ui-unit)),1.1fr) minmax(calc(120 * var(--speedbox-ui-unit)),.8fr) minmax(calc(220 * var(--speedbox-ui-unit)),1.5fr) minmax(calc(80 * var(--speedbox-ui-unit)),.5fr)!important;gap:calc(18 * var(--speedbox-ui-unit))!important}
 :root:root body .userbot-row .td-desc .form-input[data-v-f4269ded],:root:root body .userbot-row .td-price .form-input[data-v-f4269ded]{width:100%;min-width:0}
-:root:root body .userbot-help-card[data-v-f4269ded]{width:92%;margin:calc(16 * var(--speedbox-ui-unit)) auto calc(14 * var(--speedbox-ui-unit))}
-:root:root body .help-textarea[data-v-f4269ded]{min-height:calc(95 * var(--speedbox-ui-unit));height:auto;line-height:1.8;padding:calc(10 * var(--speedbox-ui-unit))}
 :root:root body .userbot-guide-box[data-v-f4269ded]{width:92%;margin:calc(4 * var(--speedbox-ui-unit)) auto calc(14 * var(--speedbox-ui-unit));padding:calc(12 * var(--speedbox-ui-unit)) calc(18 * var(--speedbox-ui-unit));border-radius:calc(14 * var(--speedbox-ui-unit));font-size:calc(12 * var(--speedbox-ui-unit))!important;line-height:2}
 :root:root body .userbot-guide-title[data-v-f4269ded]{gap:calc(7 * var(--speedbox-ui-unit));margin-bottom:calc(6 * var(--speedbox-ui-unit));font-size:calc(13 * var(--speedbox-ui-unit))!important}
 :root:root body .userbot-guide-box p[data-v-f4269ded]{margin:calc(5 * var(--speedbox-ui-unit)) 0 0}
@@ -1284,15 +1280,16 @@
 :root:root body .create-modal .final-result2[data-v-dfe9139a]{width:80%;max-width:80%;margin-inline:auto}
 :root:root body .chip[data-v-dfe9139a]{gap:calc(6 * var(--speedbox-ui-unit));padding:calc(4 * var(--speedbox-ui-unit)) calc(10 * var(--speedbox-ui-unit));border-radius:calc(999 * var(--speedbox-ui-unit));line-height:1}
 :root:root body .chip i[data-v-dfe9139a]{line-height:1;font-size:calc(12 * var(--speedbox-ui-unit))!important}
-:root:root body .file-inline[data-v-dfe9139a]{gap:calc(8 * var(--speedbox-ui-unit))}
-:root:root body .file-inline .inp[type=file][data-v-dfe9139a]{height:var(--field-h);padding:0 calc(10 * var(--speedbox-ui-unit))}
-:root:root body .btn-trash[data-v-dfe9139a]{width:var(--field-h);height:var(--field-h);border-radius:calc(10 * var(--speedbox-ui-unit))}
-:root:root body .btn-trash i[data-v-dfe9139a]{font-size:calc(14 * var(--speedbox-ui-unit))!important;line-height:1}
-:root:root body .file-inline[data-v-dfe9139a]{gap:calc(8 * var(--speedbox-ui-unit))}
-:root:root body .file-box[data-v-dfe9139a]{height:var(--field-h);border-radius:calc(10 * var(--speedbox-ui-unit))}
-:root:root body .file-real[data-v-dfe9139a]{width:100%;height:100%}
-:root:root body .file-overlay[data-v-dfe9139a]{gap:calc(8 * var(--speedbox-ui-unit));padding:0 calc(10 * var(--speedbox-ui-unit));font-size:calc(12 * var(--speedbox-ui-unit))!important}
-:root:root body .file-overlay i[data-v-dfe9139a]{font-size:calc(13 * var(--speedbox-ui-unit))!important}
+:root:root body .file-picker[data-v-6fcc69ad]{min-width:0}
+:root:root body .file-inline[data-v-6fcc69ad]{gap:calc(8 * var(--speedbox-ui-unit))}
+:root:root body .file-box[data-v-6fcc69ad]{flex:1;min-width:0;height:calc(38 * var(--speedbox-ui-unit));border-radius:calc(10 * var(--speedbox-ui-unit))}
+:root:root body .file-real[data-v-6fcc69ad]{inset:0;width:100%;height:100%}
+:root:root body .file-overlay[data-v-6fcc69ad]{inset:0;gap:calc(8 * var(--speedbox-ui-unit));padding:0 calc(10 * var(--speedbox-ui-unit));font-size:calc(12 * var(--speedbox-ui-unit))!important}
+:root:root body .file-overlay i[data-v-6fcc69ad]{font-size:calc(13 * var(--speedbox-ui-unit))!important}
+:root:root body .btn-trash[data-v-6fcc69ad]{flex:0 0 auto;width:calc(38 * var(--speedbox-ui-unit));height:calc(38 * var(--speedbox-ui-unit));border-radius:calc(10 * var(--speedbox-ui-unit))}
+:root:root body .btn-trash i[data-v-6fcc69ad]{font-size:calc(14 * var(--speedbox-ui-unit))!important;line-height:1}
+:root:root body .file-preview[data-v-6fcc69ad]{margin:var(--file-preview-margin, calc(18 * var(--speedbox-ui-unit)) 0 calc(-18 * var(--speedbox-ui-unit)))}
+:root:root body .file-preview img[data-v-6fcc69ad]{width:calc(48 * var(--speedbox-ui-unit));height:calc(48 * var(--speedbox-ui-unit));border-radius:calc(12 * var(--speedbox-ui-unit))}
 :root:root body .progress-bar[data-v-dfe9139a]{width:calc(260 * var(--speedbox-ui-unit));height:calc(10 * var(--speedbox-ui-unit));border-radius:calc(999 * var(--speedbox-ui-unit))}
 :root:root body .progress-bar>span[data-v-dfe9139a]{height:100%;width:0%}
 :root:root body .progress-info[data-v-dfe9139a]{font-size:calc(12 * var(--speedbox-ui-unit))!important}
@@ -2566,6 +2563,19 @@
 
 
 
+:root:root body .userbot-help-card[data-v-0f10defb]{width:92%;margin:calc(16 * var(--speedbox-ui-unit)) auto calc(14 * var(--speedbox-ui-unit));padding:calc(12 * var(--speedbox-ui-unit));border-radius:calc(12 * var(--speedbox-ui-unit))}
+:root:root body .tariff-group-head[data-v-0f10defb]{gap:calc(12 * var(--speedbox-ui-unit));margin-bottom:calc(12 * var(--speedbox-ui-unit))}
+:root:root body .userbot-main-title[data-v-0f10defb]{flex:1}
+:root:root body .userbot-main-title h3[data-v-0f10defb]{margin:0;font-size:calc(13.12 * var(--speedbox-ui-unit))!important}
+:root:root body .userbot-main-title i[data-v-0f10defb]{margin-inline-end:calc(5 * var(--speedbox-ui-unit))}
+:root:root body .userbot-top-table[data-v-0f10defb]{gap:calc(8 * var(--speedbox-ui-unit));margin:calc(16 * var(--speedbox-ui-unit)) auto calc(10 * var(--speedbox-ui-unit));width:92%}
+:root:root body .tr.simple[data-v-0f10defb]{grid-template-columns:calc(180 * var(--speedbox-ui-unit)) minmax(0,1fr);column-gap:calc(16 * var(--speedbox-ui-unit));padding:calc(8 * var(--speedbox-ui-unit)) calc(10 * var(--speedbox-ui-unit));border-radius:calc(10 * var(--speedbox-ui-unit))}
+:root:root body .td-label[data-v-0f10defb]{gap:.25em;font-size:calc(13.5 * var(--speedbox-ui-unit))!important}
+:root:root body .guide-input-wrap[data-v-0f10defb]{gap:calc(5 * var(--speedbox-ui-unit));min-width:0}
+:root:root body .help-textarea[data-v-0f10defb]{width:100%;max-width:100%;min-height:calc(95 * var(--speedbox-ui-unit));height:auto;line-height:1.8;padding:calc(10 * var(--speedbox-ui-unit));font-size:calc(11 * var(--speedbox-ui-unit))!important;border-radius:calc(8 * var(--speedbox-ui-unit))}
+:root:root body .guide-input-wrap small[data-v-0f10defb],:root:root body .guide-reset[data-v-0f10defb]{font-size:calc(11 * var(--speedbox-ui-unit))!important}
+:root:root body .guide-reset[data-v-0f10defb]{padding:0}
+:root:root body .guide-status[data-v-0f10defb]{padding:calc(8 * var(--speedbox-ui-unit))}
 }
 
 :root:root body .speedbox-infrastructure-overlay .node-modal .node-common:has(.node-operator-controls) + .node-protocol-fields:not(:empty){margin-top:calc(20 * var(--speedbox-ui-unit))}

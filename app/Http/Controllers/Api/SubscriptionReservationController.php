@@ -36,10 +36,17 @@ final class SubscriptionReservationController extends Controller
             ->join('panel_tariff_groups as tg', 'tg.id', '=', 'pp.tariff_group_id')->where('pp.enable', 1)->where('tg.enable', 1);
         app(\App\Services\PartnerTariffAccessService::class)->applyVisibleGroups($query, $owner, 'tg');
         $query->where('vp.service_type',$user->service_type??'v2ray');
-        if(($user->service_type??'v2ray')==='wireguard')$query->where('vp.wireguard_instance_id',$user->wireguard_instance_id);
-        if (SubscriptionServiceType::of($user) === 'anyconnect') $query->where('vp.anyconnect_instance_id', $user->anyconnect_instance_id);
+        $countryService = \App\Services\VpnCountries::kind(SubscriptionServiceType::of($user));
+        if (SubscriptionServiceType::of($user) === 'smartdns' && $user->smart_dns_instance_id) {
+            $query->where('vp.smart_dns_instance_id', $user->smart_dns_instance_id);
+        }
+        $fields = ['pp.tariff_group_id', 'pp.plan_key', 'vp.reset_traffic_method'];
+        if ($countryService) {
+            array_push($fields, 'vp.id', 'vp.service_type', 'vp.vpn_countries', 'vp.'.$countryService.'_instance_id');
+        }
         $methods = SubscriptionServiceType::available($user)
-            ? $query->get(['pp.tariff_group_id', 'pp.plan_key', 'vp.reset_traffic_method'])
+            ? $query->get($fields)->filter(fn ($plan) => !$countryService || (int)$plan->id === (int)$user->plan_id
+                || SubscriptionServiceType::sameServer($user, $plan))
             : [];
         $map = [];
         foreach ($methods as $method) $map[$method->tariff_group_id][$method->plan_key] = in_array((int) ($method->reset_traffic_method ?? RuntimeSetting::get('reset_traffic_method', 2)), [0, 1, 3, 4], true);
@@ -48,6 +55,7 @@ final class SubscriptionReservationController extends Controller
             'reservation' => $user->reservation, 'account_has_periodic_reset' => $user->account_has_periodic_reset,
             'account_ended' => $user->account_ended, 'renewal_mode' => (int) RuntimeSetting::get('renew_order_event_id', 2),
             'renewal_plan_methods' => $map,
+            'renewal_notice' => app(\App\Services\SubscriptionReservationService::class)->smartDnsRenewalNotice($user),
         ]])->header('Cache-Control', 'no-store');
     }
 }

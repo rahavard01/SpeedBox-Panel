@@ -20,8 +20,8 @@ final class AnyConnectRemote
         $this->deploy($server, $sudo);
         $payload = json_encode(compact('action', 'policy', 'accounts'), JSON_THROW_ON_ERROR);
         $timeout = match ($action) {
-            'prepare_certificate', 'issue_http_certificate' => 450,
-            'install', 'install_link' => 360,
+            'prepare_certificate', 'issue_http_certificate', 'service_certificate' => 450,
+            'install', 'install_link', 'move_prepare' => 360,
             'report_online' => 12,
             default => 40,
         };
@@ -29,13 +29,20 @@ final class AnyConnectRemote
             $answer = json_decode($this->ssh->run($server, $sudo.'python3 '.self::HELPER, $timeout, $payload), true, flags: JSON_THROW_ON_ERROR);
         } catch (\Throwable $error) {
             // The ingress response may contain private material. Never surface a partial response.
+            if ($action === 'move_certificate') throw new RuntimeException('خواندن گواهی فعلی AnyConnect ناموفق بود.');
             if ($action === 'issue_http_certificate') throw new RuntimeException('دریافت گواهی TLS از سرور ورودی ناموفق بود.');
+            if ($action === 'service_certificate') throw new RuntimeException('دریافت گواهی از سرور صادرکننده ناموفق بود.');
             throw $error;
         }
         if (($answer['ok'] ?? false) !== true || !is_array($answer['data'] ?? null)) {
             throw new RuntimeException(mb_substr((string) ($answer['error'] ?? 'پاسخ AnyConnect معتبر نیست.'), 0, 600));
         }
         return $answer['data'];
+    }
+
+    public function withinBudget(int $seconds, callable $callback): mixed
+    {
+        return $this->ssh->withinBudget($seconds, $callback);
     }
 
     private function deploy(ManagedServer $server, string $sudo): void

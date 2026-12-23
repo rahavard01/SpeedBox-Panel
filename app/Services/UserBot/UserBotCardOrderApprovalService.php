@@ -195,7 +195,9 @@ class UserBotCardOrderApprovalService
                 ];
             }
 
+            $confirmedAt = $locked->payment_confirmed_at ?? $locked->card_sms_paid_at ?? now();
             $updates = [
+                'payment_confirmed_at' => $confirmedAt,
                 'status' => 'card_processing',
 
                 'card_processing_token' =>
@@ -220,7 +222,7 @@ class UserBotCardOrderApprovalService
              */
             if ($source === 'sms') {
                 $updates['card_sms_paid_at'] =
-                    $locked->card_sms_paid_at ?: now();
+                    $locked->card_sms_paid_at ?? $confirmedAt;
 
                 $updates['card_sms_match_key'] =
                     null;

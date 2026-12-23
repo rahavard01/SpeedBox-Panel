@@ -87,10 +87,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: PHP prerequisites
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, bcmath, mbstring, dom, curl, gd, zip
+          coverage: none
+      - name: Install panel dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y php-cli php-sqlite3 php-bcmath php-mbstring php-xml php-curl php-gd php-zip
           composer install --no-interaction --prefer-dist --no-progress
           mkdir -p storage/framework/{cache,views,sessions} storage/logs bootstrap/cache
       - name: Panel regressions

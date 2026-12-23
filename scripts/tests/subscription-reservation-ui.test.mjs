@@ -57,10 +57,10 @@ for (const role of ['admin', 'representative']) {
     actions.querySelector('.reservation-abort').click();await flush();
     assert.equal(card.querySelector('.reservation-cancel-confirmation'),null);assert.ok(actions.textContent.includes('تمدید اکانت'));checks+=2;
   }
-  state.showExtendPane=true;await flush();
+  state.selectedTariffGroupId=1;state.showExtendPane=true;await flush();
   const pane=win.document.querySelector('.account-renew-pane'),notice=pane.querySelector('.reservation-purchase-notice');
   assert.ok(pane.querySelector('.plans-grid').compareDocumentPosition(notice)&win.Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.ok(notice.compareDocumentPosition(pane.querySelector('.create-actions'))&win.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(notice.compareDocumentPosition(pane.closest('.reservation-account-modal').querySelector('.paired-actions'))&win.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(notice.dir,'rtl');assert.ok(notice.querySelector('.fa-exclamation-triangle'));assert.equal(notice.tagName,'P');checks+=5;
   state.showExtendPane=false;
   policy={...policy,account_has_periodic_reset:true};Object.assign(state.viewUserData,policy);state.reservationWarning=false;await flush();
@@ -78,12 +78,14 @@ for (const role of ['admin', 'representative']) {
     const native=win.document.querySelector('#'+(role==='admin'?'admin':'partner')+'-renew-tariff');
     native.click();await flush();
     const options=[...win.document.querySelectorAll('[role="listbox"] [role="option"]')].map(b=>b.textContent.trim());
-    assert.ok(options.includes('Monthly'));checks++;
+    assert.ok(options.some(label=>label.startsWith('Monthly')));checks++;
     assert.equal(options.includes('No reset'),!periodic||mode>=2);checks++;
-    const choice=[...win.document.querySelectorAll('[role="listbox"] [role="option"]')].find(b=>b.textContent.trim()===(periodic&&mode<2?'Monthly':'No reset'));
+    const choice=[...win.document.querySelectorAll('[role="listbox"] [role="option"]')].find(b=>b.textContent.trim().startsWith(periodic&&mode<2?'Monthly':'No reset'));
     choice.click();await flush();
     const month=[...win.document.querySelectorAll('.account-renew-pane .plans-grid button')].find(b=>b.textContent.includes('یک ماهه'));
-    assert.equal(month.disabled,false);checks++;
+    if (periodic && mode < 2) assert.equal(state.extendChoice,'1m');
+    else assert.equal(month.disabled,false);
+    checks++;
     state.showExtendPane=false;await flush();
   }
   assert.deepEqual(errors,[]);app.unmount();assert.equal(warningTimers.size,0);checks++;dom.window.close();

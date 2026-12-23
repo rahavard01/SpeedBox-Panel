@@ -46,7 +46,8 @@ class PanelHostResources
             $available = $values['MemAvailable'] ?? (($values['MemFree'] ?? 0) + ($values['Buffers'] ?? 0) + ($values['Cached'] ?? 0) + ($values['SReclaimable'] ?? 0) - ($values['Shmem'] ?? 0));
             if ($total > 0) $memory = $this->usage($total, $available);
         }
-        $snapshot = ['sampled_at' => (int) $now, 'cpu' => $cpu, 'memory' => $memory, 'disk' => $this->disk()];
+        $cores = is_string($stat) ? preg_match_all('/^cpu[0-9]+[ \t]/m', $stat) : 0;
+        $snapshot = ['sampled_at' => (int) $now, 'cpu' => $cpu, 'cores' => $cores ?: null, 'memory' => $memory, 'disk' => $this->disk()];
         try { Cache::put($key, $snapshot, $cpu === null ? 2 : 15); } catch (\Throwable) {}
         return $snapshot;
     }

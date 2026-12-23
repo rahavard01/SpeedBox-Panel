@@ -119,6 +119,7 @@ final class TunnelCdn
                 $c['saved_dns_previews']=array_map(fn($value)=>self::dnsSecretPreview((string)$value),$env);
             }
             unset($c['sealed'],$c['key_content'],$c['dns_env']);
+            if (isset($c['cert_content'])) $c['cert_content'] = NodeCertificateEditor::publicChain($c['cert_content']);
         }
         return $settings;
     }

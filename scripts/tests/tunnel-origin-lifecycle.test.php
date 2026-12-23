@@ -8,6 +8,7 @@ namespace {
     final class Clock {
         public int $timestamp=1800000000;
         public function isPast(){return false;}
+        public function gt($when){return true;}
         public function addSeconds($n){return $this;}
         public function addMinutes($n){return $this;}
     }
@@ -45,8 +46,8 @@ namespace App\Services {
     class TrustedTunnelOrigin {
         public static function udpOnlyBackpack($t){return $t->engine==='backpack'&&($t->kind??'')==='reverse'&&($t->transport??'')==='udp'&&($t->orientation??'')==='normal';}
         public static bool $fail=false;
-        public static function upgrade($t,$s){\event('upgrade');if(self::$fail)throw new \RuntimeException('SSH allocation unavailable');return [...$s,'source_identity'=>true,'source_identity_targets'=>[7798],'source_identity_port'=>25001];}
-        public static function plan($t,$s,$side){return ['side'=>$side,'staged'=>false];}
+        public static function upgrade($t,$s){\event('upgrade');if(self::$fail)throw new \RuntimeException('SSH allocation unavailable');return [...$s,'source_identity'=>true,'source_identity_targets'=>[7798],'source_identity_port'=>25001,'source_identity_mode'=>$t->transport==='stealth'?'proxy-v2':'origin'];}
+        public static function plan($t,$s,$side){return ['side'=>$side,'staged'=>false,'mode'=>$s['source_identity_mode']??'origin'];}
     }
     class TunnelOriginRemote {
         public bool $fail=false;
@@ -60,6 +61,7 @@ namespace App\Services {
         public array $calls=[];
         public function ensure($s){\event('ensure');}
         public function call($s,$r){$this->calls[]=$r;\event('remote:'.$r['action']);return ['active'=>true];}
+        public function statuses($servers,$requests){$result=[];foreach($servers as $side=>$server)$result[$side]=$this->call($server,$requests[$side]);return $result;}
         public function maintenance(...$args){return [];}
     }
     /** A swapped data dialer can attach to the old Iran listener. It stays
@@ -84,6 +86,7 @@ namespace App\Services {
         }
     }
     class TunnelManager {
+        const KERNEL_GRE = ['gre', 'ip6gre'];
         public function finish($op,$status,$message,$result=[]){$op->update(['status'=>$status,'message'=>$message,'result'=>$result]);}
         public function reservedPorts($s){return [];}
     }
@@ -98,6 +101,8 @@ namespace App\Services {
 }
 namespace {
     $root=dirname(__DIR__,2);
+    require $root.'/app/Jobs/Concerns/ContinuesTunnelOperation.php';
+    require $root.'/app/Services/BackpackManaged.php';
     foreach(['RunTunnelReconfigure','RunTunnelOperation','RunNetworkTunnelOperation'] as $name)require $root.'/app/Jobs/'.$name.'.php';
     use App\Jobs\{RunTunnelReconfigure,RunTunnelOperation,RunNetworkTunnelOperation};
     use App\Models\{ServerTunnel,TunnelOperation,ManagedServer};
@@ -202,6 +207,15 @@ namespace {
         if($scenario==='stopped')check(!$session->active[1]&&!$session->active[15]&&!$t->settings['enabled'],'stopped pair stays stopped');
         if($scenario==='failure')check($apply->result['rollback']===['iran'=>true,'foreign'=>true],'failed pair restores both snapshots');
     }
+    $t->transport='stealth';$t->orientation='normal';$t->settings=$old;
+    $session=new \App\Services\SessionBackpackRemote;
+    $origin->activationCheck=function($t,$settings){if($settings['source_identity_mode']==='proxy-v2')throw new \RuntimeException('private PROXY probe failed');};
+    $apply=new TunnelOperation(['id'=>10,'tunnel_id'=>3,'action'=>'apply','payload'=>['settings'=>$old],'deadline'=>now()]);
+    (new \ReflectionMethod(RunTunnelOperation::class,'tunnel'))->invoke(new RunTunnelOperation(10),$apply,$session,$manager);
+    $modes=[];
+    foreach($session->calls as $request)if($request['action']==='apply')$modes[]=$request['origin_plan']['mode'];
+    check($modes===['proxy-v2','proxy-v2','origin','origin'],'failed header probe restores both hosts before applying Origin once');
+    check($apply->status==='succeeded' && $t->settings['source_identity_mode']==='origin','fallback commits Origin with IP preservation on');
     $origin->activationCheck=null;
     foreach([['reverse','normal',[1,15]],['reverse','swapped',[1,15]],['direct','normal',[15,1]],['direct','swapped',[1,15]]] as [$kind,$orientation,$expected]){
         $t->kind=$kind;$t->orientation=$orientation;$sides=RunTunnelOperation::applyOrder($t);check(array_map(fn($side)=>$t->$side->id,$sides)===$expected,"$kind/$orientation data-listener order");

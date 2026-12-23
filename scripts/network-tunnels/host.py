@@ -102,6 +102,18 @@ def validate(config):
     if config.get('engine') not in ('gost', 'gre') or config.get('side') not in ('iran', 'foreign'):
         raise ValueError('invalid engine or side')
     s = config['settings']
+    if (proxy := config.get('gost_proxy')):
+        if (config['engine']!='gost' or s.get('version')!='3.3.3' or s.get('protocol') not in ('tcp','both')
+                or bool(proxy.get('udp')) != (s['protocol']=='both')
+                or proxy['transport']!=s.get('transport') or proxy['transport'] not in ('tcp','grpc')
+                or (proxy.get('peer_guard') and ip(proxy['iran']).version != ip(proxy['foreign']).version)
+                or (not proxy.get('peer_guard') and not all(isinstance(ip(proxy[k]), ipaddress.IPv4Address)
+                    and ip(proxy[k]).is_private for k in ('iran','foreign')))):
+            raise ValueError('invalid private GOST PROXY plan')
+        port(proxy['receiver']);port(proxy['carrier_port'])
+        if not proxy['public_ports'] or len(proxy['public_ports'])>256:
+            raise ValueError('private GOST PROXY mappings are missing')
+        for value in proxy['public_ports']: port(value)
     if config.get('origin_mark') is not None and config['origin_mark'] != (config['subnet']<<12)+4095:
         raise ValueError('invalid owned origin connection mark')
     if s.get('protocol') not in ('tcp', 'udp', 'both') or s.get('transport') not in ('tcp', 'grpc', 'gre', 'gretap', 'ip6gre', 'ip6gretap'):
@@ -110,7 +122,7 @@ def validate(config):
     if s.get('proxy_protocol'): raise ValueError('pinned GOST releases cannot send PROXY headers')
     if s.get('persistence')!='systemd': raise ValueError('unsupported persistence backend')
     if s.get('max_connections') or s.get('connection_rate'): raise ValueError('per-source limits are not supported by this release')
-    if s.get('version') not in ('2.11.5', '3.0.0'):
+    if s.get('version') not in ('2.11.5', '3.0.0', '3.3.3'):
         raise ValueError('unsupported pinned GOST version')
     if not re.fullmatch(r'[a-f0-9]{64}', config.get('secret', '')):
         raise ValueError('invalid relay credential')
@@ -194,7 +206,7 @@ def validate(config):
             for dest in destinations(config, mapping):
                 if ip(dest['address']).version != ip(s['inner_iran'].split('/')[0]).version:
                     raise ValueError('forwarding family translation is not supported')
-    elif s['transport'] not in ('tcp', 'grpc') or (s['transport'] == 'grpc' and s['version'] != '3.0.0'):
+    elif s['transport'] not in ('tcp', 'grpc') or (s['transport'] == 'grpc' and s['version'] not in ('3.0.0', '3.3.3')):
         raise ValueError('gRPC needs GOST 3')
     return config
 
@@ -211,6 +223,19 @@ def unit_argument(value):
 
 def gost_arguments(config, health=None):
     s = config['settings']
+    if (proxy := config.get('gost_proxy')):
+        if config['side']=='foreign':
+            return (['-L=relay+grpc://sb:'+config['secret']+'@'+endpoint(proxy['foreign'],proxy['carrier_port'])]
+                    if proxy['transport']=='grpc' else [])
+        target=endpoint('127.0.0.1' if proxy['transport']=='grpc' else proxy['foreign'],proxy['receiver'])
+        suffix='/'+target+'?handler.proxyProtocol=2'
+        args=['-L=tcp://:'+str(value)+suffix for value in proxy['public_ports']]
+        args.append('-L=tcp://'+endpoint('127.0.0.1',proxy['receiver'])+suffix)
+        if proxy.get('udp'):
+            args.append('-L=udp://'+endpoint('127.0.0.1',proxy['receiver'])+'/'+target)
+        if proxy['transport']=='grpc':
+            args.append('-F=relay+grpc://sb:'+config['secret']+'@'+endpoint(proxy['foreign'],proxy['carrier_port']))
+        return args
     result = []
     if s['transport'] == 'grpc' and config['side'] == 'foreign':
         return ['-L=relay+grpc://sb:'+config['secret']+'@:'+str(port(s['tunnel_port']))]
@@ -328,6 +353,21 @@ def service_text(config, health=None):
         start=[str(binary),*argv]
         service='Type=simple\nRestart=on-failure\nRestartSec=3\n'
         stop=''
+        if (proxy := config.get('gost_proxy')):
+            helper=['/usr/bin/python3','/opt/speedbox-origin/host.py']
+            if proxy.get('peer_guard'):
+                if config['side']=='foreign':
+                    guard=[*helper,'protect-peer',config['id'],proxy['foreign'],proxy['iran'],proxy['carrier_port']]
+                    cleanup=[*helper,'unprotect-peer',config['id'],proxy['foreign']]
+                else:
+                    guard=cleanup=[]
+            else:
+                side='foreign' if config['side']=='iran' else 'iran'
+                guard=[*helper,'protect-carrier',config['id'],side,proxy['foreign'],proxy['carrier_port'],'tcp',proxy['iran']]
+                cleanup=[*helper,'unprotect-carrier',config['id']]
+            if guard:
+                service+='ExecStartPre='+' '.join(unit_argument(value) for value in guard)+'\n'
+                stop='ExecStopPost='+' '.join(unit_argument(value) for value in cleanup)+'\n'
     else:
         start=['/usr/bin/python3',str(OPT/'host.py'),'boot',str(p['config'])]
         service='Type=oneshot\nRemainAfterExit=yes\n'
@@ -421,6 +461,10 @@ def install(config, health=None, service_state=None):
     p=paths(config['id']);text=service_text(config,health)
     if config['engine']=='wattunnel':wat.prepare_files(_host(),config)
     if p['unit'].exists() and '# speedbox-network:managed=1' not in p['unit'].read_text(): raise RuntimeError('unit is not owned by SpeedBox')
+    prior_proxy=read(p['config'],{}).get('gost_proxy')
+    if p['unit'].exists() and prior_proxy and prior_proxy!=config.get('gost_proxy'):
+        # Detach the peer guard with the unit that installed it.
+        run(['systemctl','stop',p['unit'].name],timeout=45)
     if text:
         atomic(p['unit'],text,0o600)
     elif p['unit'].exists():
@@ -524,7 +568,7 @@ def snapshot(config, probe=True):
     if probe and config.get('enabled',True) and config['side']=='iran':
         jobs=[]
         for index,mapping in enumerate(s['mappings']):
-            if mapping.get('origin_relay'):continue
+            if mapping.get('origin_relay') or config.get('gost_proxy'):continue
             for destination in destinations(config,mapping):
                 key=str(index)+':'+destination['address']+':'+str(destination['port'])
                 target_port=destination.get('health_port') or s.get('monitor_port') or destination['port']
@@ -552,7 +596,12 @@ def snapshot(config, probe=True):
     connected=target_available
     path_verified=None
     if config['engine']=='gost' and config['side']=='iran' and config.get('enabled',True):
-        if config.get('health_probe')==2:
+        if config.get('gost_proxy'):
+            try:
+                run(['/usr/bin/python3','/opt/speedbox-origin/host.py','probe-private-proxy',config['id']],timeout=5)
+                path_verified=True
+            except (RuntimeError,subprocess.TimeoutExpired,OSError):path_verified=False
+        elif config.get('health_probe')==2:
             try:
                 run(['/opt/speedbox-origin/tunnel-origin','probe','/etc/speedbox-origin/'+config['id']+'.json'],timeout=12)
                 path_verified=True

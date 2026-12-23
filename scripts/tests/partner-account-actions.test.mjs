@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { accountOnlinePollDelay } from '../../resources/js/utils/account-service.js'
 import vm from 'node:vm'
-import { createElementVNode as vueElement } from 'vue'
+import { computed, createElementVNode as vueElement } from 'vue'
 import { accountSecretWarning } from '../../resources/js/speedbox/account-action-copy.js'
 
 const source = readFileSync(new URL('../../resources/js/speedbox/partner-accounts.js', import.meta.url), 'utf8')
@@ -13,6 +14,7 @@ const row = { id: 15, email: 'x7p2@ali.com' }
 let renamed, transactions
 const data = { id: row.id, email: row.email, username: 'x7p2', suffix: '-ali', can_rename: true, service_type: 'v2ray' }
 const context = vm.createContext({
+  computed, accountOnlinePollDelay,
   ref: value => ({ value }), watch() {}, onMounted() {}, onBeforeUnmount() {}, nextTick: fn => Promise.resolve(fn?.()),
   accountSecretWarning,
   openBlock() {}, createElementBlock: vnode, createElementVNode: vnode, createBlock: vnode, Teleport: 'teleport',

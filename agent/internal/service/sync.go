@@ -37,6 +37,12 @@ func (s *Service) synchronize(ctx context.Context) (runtimecontrol.State, error)
 	seq := s.pullSequence.Add(1)
 	var snapshot controlplane.Snapshot
 	var err error
+	if s.recovering {
+		if err = s.authorizeRecovery(); err != nil {
+			s.pollMu.Unlock()
+			return runtimecontrol.State{}, err
+		}
+	}
 	if fresh, ok := s.source.(interface {
 		PollFresh(context.Context) (controlplane.Snapshot, error)
 	}); ok {
@@ -48,6 +54,9 @@ func (s *Service) synchronize(ctx context.Context) (runtimecontrol.State, error)
 	state := runtimecontrol.State{NodeID: s.cfg.Panel.NodeID}
 	if err != nil {
 		return state, err
+	}
+	if s.recovering && (snapshot.Users == nil || snapshot.Config == nil) {
+		return state, fmt.Errorf("incomplete recovery snapshot")
 	}
 	r := pullResult{sequence: seq, users: snapshot.Users, userHash: computeUserHash(snapshot.Users), certChanged: s.cert.CertRenewed()}
 	if snapshot.Config != nil {
@@ -80,6 +89,8 @@ func (s *Service) synchronize(ctx context.Context) (runtimecontrol.State, error)
 		}
 		state.State = "running"
 	}
-	s.pushReportAsync()
+	if !s.recovering {
+		s.pushReportAsync()
+	}
 	return state, nil
 }

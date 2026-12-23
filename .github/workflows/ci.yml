@@ -2,11 +2,56 @@ name: Panel SpeedBox CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex-smartdns-phase1-pilot]
     tags: ['v*']
   pull_request:
 
 jobs:
+  smartdns-upgrade:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: speedbox-test
+          MYSQL_DATABASE: speedbox_smartdns_ci
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -pspeedbox-test" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, bcmath, pdo_mysql, pdo_sqlite, gd, zip, dom, swoole
+          coverage: none
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - run: cp .env.example .env
+      - name: Smart DNS upgrade on MySQL 8
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_DATABASE: speedbox_smartdns_ci
+          DB_USERNAME: root
+          DB_PASSWORD: speedbox-test
+          SPEEDBOX_CI_SMARTDNS_MYSQL: '1'
+        run: php scripts/tests/smartdns-mysql.test.php --features
+      - name: Smart DNS engine compatibility
+        run: |
+          for release in 2.1.0 2.3.0 2.6.1; do
+            envdir="$RUNNER_TEMP/smartdns-$release"
+            python3 -m venv "$envdir"
+            "$envdir/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --no-deps "dnspython==$release"
+            for suite in scripts/tests/smartdns-*.test.py; do
+              "$envdir/bin/python" "$suite"
+            done
+          done
+      - name: Full PHP suite
+        run: php vendor/bin/phpunit
+
   panel:
     runs-on: ubuntu-latest
     services:
@@ -72,8 +117,22 @@ jobs:
       - name: Direct SSH command and upload
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y openssh-server
+          sudo apt-get install -y openssh-server python3-dnspython
           sudo python3 scripts/tests/ssh-route.test.py --php "$(command -v php)"
+      - name: Smart DNS resolver and subscription regressions
+        run: |
+          /usr/bin/python3 scripts/tests/smartdns-lease.test.py
+          /usr/bin/python3 scripts/tests/smartdns-host.test.py
+          /usr/bin/python3 scripts/tests/smartdns-protocol.test.py
+          /usr/bin/python3 scripts/tests/smartdns-resolver.test.py
+          /usr/bin/python3 scripts/tests/smartdns-networks.test.py
+          /usr/bin/python3 scripts/tests/smartdns-runtime.test.py
+          /usr/bin/python3 scripts/tests/smartdns-discovery.test.py
+          /usr/bin/python3 scripts/tests/smartdns-knowledge.test.py
+          /usr/bin/python3 scripts/tests/smartdns-proxy.test.py
+          /usr/bin/python3 scripts/tests/smartdns-shared-tls.test.py
+          /usr/bin/python3 scripts/tests/smartdns-gaming.test.py
+          php vendor/bin/phpunit tests/Feature/SmartDnsSubscriptionsTest.php
       - name: Preventive runtime regression
         run: php scripts/tests/preventive-runtime.test.php
       - name: Recorded agent rollback safety
@@ -116,6 +175,7 @@ jobs:
           node scripts/tests/removal-ui.test.mjs
           node scripts/tests/certificate-dns.test.mjs
           node scripts/tests/subscription-guide.test.mjs
+          node scripts/tests/smartdns-pilot-ui.test.mjs
           node scripts/tests/node-warp-setup-ui.test.mjs
       - name: Build tunnel UI fixtures
         if: hashFiles('.speedbox-public-edition.json') == ''
@@ -154,6 +214,7 @@ jobs:
         run: |
           export SPEEDBOX_TEST_PLAYWRIGHT="$RUNNER_TEMP/tunnel-ui/node_modules/playwright/index.mjs"
           node scripts/tests/final-panel-adjustments-browser.test.mjs
+          node scripts/tests/smartdns-engine-browser.test.mjs
       - name: Fresh MySQL installation
         env:
           DB_CONNECTION: mysql
@@ -215,4 +276,3 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-

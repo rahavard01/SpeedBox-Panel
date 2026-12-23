@@ -95,7 +95,7 @@ class SshExecutor
             // Some minimal/older hosts have SSH but no SFTP subsystem. The
             // legacy SCP protocol keeps the same authentication and host key.
             if (!$legacy && preg_match('/subsystem request failed|sftp/i', $error)) continue;
-            throw new RuntimeException($error ?: 'بارگذاری فایل با SCP ناموفق بود.');
+            throw new RuntimeException($error ?: 'بارگذاری فایل با SCP ناموفق بود.', $process->getExitCode() === 255 ? 1001 : 0);
         }
     }
 
@@ -258,6 +258,10 @@ class SshExecutor
         if (!$candidates) {
             $this->cleanup();
             throw new RuntimeException('خواندن کلید میزبان SSH ناموفق بود.', 1001);
+        }
+        if ($server->requirePinnedHostKey) {
+            $this->cleanup();
+            throw new RuntimeException('هویت سرور قبلی تأیید نشد.');
         }
         usort($candidates, fn ($a, $b) => ($b[2] === 'ssh-ed25519') <=> ($a[2] === 'ssh-ed25519'));
         [$key, $fingerprint] = $candidates[0];

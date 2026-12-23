@@ -2,7 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Services\{PanelAccountActionService, RuntimeSetting, SubscriptionReservationService};
+use App\Http\Controllers\Api\{TariffsController, V2UserController};
+use App\Models\{UserBotOffer, UserBotPlan, UserBotSession, UserBotSetting};
+use App\Services\{PanelAccountActionService, RuntimeSetting, SubscriptionReservationService, TariffConnectionPolicy};
+use App\Services\UserBot\{UserBotKeyboard, UserBotOffers, UserBotPlanGroups};
+use Illuminate\Auth\GenericUser;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -19,18 +24,97 @@ class SubscriptionReservationTest extends ReservationTestCase
         return DB::table('v2_user')->find(100);
     }
 
+    public function test_plan_choices_report_the_limit_actually_applied_to_each_duration(): void
+    {
+        (require database_path('migrations/2026_06_18_000002_add_partner_access_to_tariff_groups.php'))->up();
+        DB::table('v2_plan')->where('id', 20)->update(['device_limit' => 2]);
+        DB::table('panel_plan')->where('plan_key', '3m')->update(['device_limit' => 3]);
+        DB::table('panel_plan')->where('plan_key', '12m')->update(['device_limit' => 0]);
+
+        $request = Request::create('/panel/plans', 'GET');
+        $request->setUserResolver(fn () => new GenericUser(['id' => 1, 'email' => 'rep@example.test']));
+        $response = app(V2UserController::class)->plans($request)->getData(true);
+        $limits = $response['plan_groups'][0]['connection_limits'];
+        $this->assertSame(['1m' => 2, '3m' => 3, '12m' => 0], $limits);
+        foreach ($limits as $key => $limit) {
+            $this->assertSame($limit, app(TariffConnectionPolicy::class)->resolve(20, 1, $key));
+        }
+        $this->assertSame(1, TariffConnectionPolicy::effective('smartdns', null, null));
+        $this->assertSame(1, TariffConnectionPolicy::effective('wireguard', null, 0));
+
+        $plans = [
+            ['plan_key' => '1_1m', 'title' => 'یک‌ماهه', 'group_name' => '۳۰ گیگ - VIP', 'price' => 1000, 'connection_limit' => $limits['1m']],
+            ['plan_key' => '1_3m', 'title' => 'سه‌ماهه', 'group_name' => '۳۰ گیگ - VIP', 'price' => 2000, 'connection_limit' => $limits['3m']],
+        ];
+        $this->assertSame(['۳۰ گیگ - VIP / یک‌ماهه / ۲ کاربر'], array_keys(UserBotPlanGroups::options([$plans[0]], true)));
+        $options = UserBotPlanGroups::options([$plans[0]], true);
+        $button = UserBotKeyboard::planGroups(array_keys($options))['keyboard'][0][0];
+        $this->assertSame("📁 \u{2067}۳۰ گیگ - VIP / یک‌ماهه\u{2069} / \u{2067}۲ کاربر\u{2069}", $button);
+        $this->assertSame($plans, UserBotPlanGroups::select($plans, $options, $button));
+        $this->assertSame(['۳۰ گیگ - VIP'], array_keys(UserBotPlanGroups::options($plans, true)));
+        $keys = UserBotKeyboard::plans($plans)['keyboard'];
+        $this->assertSame('📅 سه‌ماهه / ۳ کاربر - ۲٬۰۰۰ تومان', $keys[1][0]);
+        $this->assertSame($plans[1], UserBotKeyboard::selectedPlan($plans, $keys[1][0]));
+        $this->assertSame($plans[0], UserBotKeyboard::selectedPlan($plans, '🧾 یک‌ماهه - 1,000 تومان'));
+        $controller = app(\App\Http\Controllers\Api\TelegramWebhookController::class);
+        $detectRenewal = new \ReflectionMethod($controller, 'detectRenewPlanKeyFromText');
+        $this->assertSame('3m', $detectRenewal->invoke($controller, '📅 تمدید سه‌ماهه / ۳ کاربر'));
+        $this->assertSame('3m', $detectRenewal->invoke($controller, '📅 تمدید سه‌ماهه'));
+    }
+
+    public function test_tariff_view_keeps_extra_only_groups_and_free_enabled_rows(): void
+    {
+        (require database_path('migrations/2026_06_18_000002_add_partner_access_to_tariff_groups.php'))->up();
+        DB::table('panel_plan')->where('tariff_group_id', 1)->update(['enable' => 0]);
+        foreach ([2 => '۶۰ گیگ - VIP', 3 => 'طرح بدون تعرفه'] as $id => $name) {
+            DB::table('panel_tariff_groups')->insert(['id' => $id, 'name' => $name, 'group_type' => 'time',
+                'enable' => 1, 'is_default' => 0, 'partner_access_mode' => 'all_partners']);
+        }
+        DB::table('panel_plan')->insert([
+            ['tariff_group_id' => 1, 'v2_plan_id' => 20, 'plan_key' => 'gig', 'enable' => 1, 'default_price' => 3000],
+            ['tariff_group_id' => 2, 'v2_plan_id' => 20, 'plan_key' => 'test', 'enable' => 1, 'default_price' => 0],
+            ['tariff_group_id' => 2, 'v2_plan_id' => 20, 'plan_key' => 'gig', 'enable' => 0, 'default_price' => 9000],
+        ]);
+        DB::table('v2_plan')->where('id', 20)->update(['device_limit' => 2]);
+
+        $request = Request::create('/tariffs', 'GET');
+        $request->setUserResolver(fn () => new GenericUser(['id' => 1, 'email' => 'rep@example.test']));
+        $groups = app()->call([app(TariffsController::class), 'show'], ['request' => $request])->getData(true)['groups'];
+
+        $this->assertSame([1, 2], array_column($groups, 'id'));
+        $this->assertSame([], $groups[0]['plans']);
+        $this->assertSame(3000, $groups[0]['traffic']['price_per_gb']);
+        $this->assertSame(['test'], array_column($groups[1]['plans'], 'key'));
+        $this->assertSame(0, $groups[1]['plans'][0]['final_price']);
+        $this->assertNull($groups[1]['traffic']['price_per_gb']);
+        $this->assertSame(['test' => 2], $groups[1]['connection_limits']);
+    }
+
     public function test_reserved_subscription_uses_one_short_notice_and_keeps_exhaustion_visible(): void
     {
         $this->account(2,time()+86400);
         RuntimeSetting::set('show_info_to_server_enable',true);
         RuntimeSetting::set('show_online_to_server_enable',false);
-        DB::table('v2_user')->where('id',100)->update(['u'=>(int)(249.5*1073741824),'d'=>0]);
         $controller=app(\App\Http\Controllers\Api\SubscriptionController::class);
         $decorate=new \ReflectionMethod($controller,'decorateServers');
         $names=function()use($controller,$decorate){
             $account=\App\Models\SubscriptionAccount::findOrFail(100);
             return array_column($decorate->invoke($controller,[['name'=>'🇩🇪 Test node']],$account),'name');
         };
+        $query = DB::table('v2_user')->where('id', 100);
+        $gib = 1073741824;
+        $warning = 'ترافیک شما رو به اتمام است';
+        foreach ([10 => 2, 30 => 6, 50 => 10, 360 => 10, 500 => 10] as $quota => $threshold) {
+            $query->update(['transfer_enable' => $quota * $gib, 'u' => ($quota - $threshold) * $gib - 1, 'd' => 0]);
+            $this->assertStringNotContainsString($warning, implode(' ', $names()), "Above threshold for $quota GiB");
+            $query->update(['d' => 1]);
+            $this->assertStringContainsString($warning, implode(' ', $names()), "At threshold for $quota GiB");
+        }
+        $query->update(['transfer_enable' => 500 * $gib, 'u' => 400 * $gib, 'd' => 0]);
+        $this->assertStringNotContainsString($warning, implode(' ', $names()));
+        $query->update(['transfer_enable' => 0, 'u' => 0, 'd' => 0]);
+        $this->assertStringNotContainsString('ترافیک شما', implode(' ', $names()));
+        $query->update(['transfer_enable' => 250 * $gib, 'u' => (int)(249.5 * $gib)]);
         $before=implode('\n',$names());
         $this->assertStringContainsString('اکانت شما رو به اتمام است',$before);
         $this->assertStringContainsString('ترافیک شما رو به اتمام است',$before);
@@ -42,6 +126,11 @@ class SubscriptionReservationTest extends ReservationTestCase
         DB::table('v2_user')->where('id',100)->update(['u'=>250*1073741824,'d'=>0]);
         $this->assertStringContainsString('ترافیک شما به اتمام رسید',implode('\n',$names()));
         DB::table('v2_user')->where('id',100)->update(['u'=>0,'expired_at'=>time()+5*86400]);
+        $query->update(['u' => 240 * $gib - 1]);
+        $this->assertStringNotContainsString('طرح بعدی رزرو شده', implode(' ', $names()));
+        $query->update(['u' => 240 * $gib]);
+        $this->assertStringContainsString('طرح بعدی رزرو شده', implode(' ', $names()));
+        $query->update(['u' => 0]);
         $healthy=implode('\n',$names());
         $this->assertStringNotContainsString('طرح بعدی رزرو شده',$healthy);
         $this->assertStringContainsString('®️ Expire',$healthy);
@@ -239,7 +328,7 @@ class SubscriptionReservationTest extends ReservationTestCase
             $t->id(); $t->integer('setting_id'); $t->integer('session_id'); $t->string('order_type'); $t->string('plan_key');
             $t->string('account_email'); $t->integer('traffic_gb')->nullable(); $t->integer('amount'); $t->string('payment_method');
             $t->string('status'); $t->json('payload')->nullable(); $t->timestamp('card_sms_expires_at')->nullable(); $t->timestamp('crypto_expires_at')->nullable();
-            $t->timestamp('approved_at')->nullable(); $t->string('card_sms_match_key')->nullable(); $t->timestamps();
+            $t->timestamp('approved_at')->nullable(); $t->string('card_sms_match_key')->nullable(); $t->timestamp('payment_confirmed_at')->nullable(); $t->timestamps();
         });
         DB::table('user_bot_settings')->insert(['id' => 1, 'owner_id' => 1, 'owner_type' => 'partner', 'bot_token' => 'fake', 'is_enabled' => 1]);
         DB::table('user_bot_sessions')->insert(['id' => 1, 'setting_id' => 1, 'account_email' => 'alice@rep.com', 'is_logged_in' => 1, 'telegram_chat_id' => '123']);
@@ -369,10 +458,46 @@ class SubscriptionReservationTest extends ReservationTestCase
         $this->assertTrue($this->buy()['ok']);
     }
 
-    public function test_card_and_crypto_receipts_describe_a_reservation_instead_of_an_immediate_renewal(): void
+    public function test_card_and_crypto_receipts_describe_a_discounted_reservation_instead_of_an_immediate_renewal(): void
     {
-        $this->account(); $this->botSchema(); $order = $this->botOrder();
+        $account = $this->account();
+        $this->botSchema();
+        (require database_path('migrations/2026_12_13_000001_create_user_bot_offers.php'))->up();
+        \Illuminate\Support\Facades\Schema::create('user_bot_plans', function (\Illuminate\Database\Schema\Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('setting_id');
+            $table->string('plan_key');
+            $table->string('title');
+            $table->unsignedInteger('price');
+            $table->boolean('is_enabled')->default(true);
+            $table->timestamps();
+        });
+        UserBotPlan::create(['setting_id' => 1, 'plan_key' => '1_3m', 'title' => 'سه ماه', 'price' => 2000]);
+        $offer = UserBotOffer::create([
+            'setting_id' => 1, 'title' => 'جشنوارهٔ روز مادر', 'mode' => 'active', 'percent' => 30,
+            'scope' => 'single', 'plan_keys' => ['1_3m'], 'capacity' => 1,
+            'starts_at' => now()->subMinute(), 'ends_at' => now()->addHour(),
+        ]);
+        $buyer = UserBotSession::findOrFail(1);
+        $setting = UserBotSetting::findOrFail(1);
+        $pricing = app(UserBotOffers::class);
+        $quote = $pricing->quote($setting, $buyer, '1_3m', 1);
+        $this->assertSame(1400, $quote['amount']);
+        $order = DB::transaction(function () use ($pricing, $setting, $buyer, $quote) {
+            $discount = $pricing->confirm($setting, $buyer, [
+                'order_type' => 'renew_account', 'selected_plan' => ['plan_key' => '1_3m'],
+                'offer_quote' => $quote, 'amount' => $quote['amount'],
+            ]);
+            return $this->botOrder($discount + ['amount' => $quote['amount']]);
+        });
         $result = app(\App\Services\UserBot\UserBotOrderProcessor::class)->approve($order);
+        $this->assertTrue($result['ok'], $result['message'] ?? '');
+        $this->assertTrue($result['reserved']);
+        $this->assertSame((int) $account->expired_at, (int) DB::table('v2_user')->find(100)->expired_at);
+        $this->assertSame('reserved', DB::table('speedbox_subscription_reservations')->where('bot_order_id', $order->id)->value('state'));
+        $this->assertSame($offer->id, $order->fresh()->offer_id);
+        $this->assertSame(1400, $order->fresh()->amount);
+        $this->assertSame(['sold' => 1, 'pending' => 0, 'remaining' => 0], $pricing->statistics($offer));
         \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
         $order = $order->fresh();
         $method = new \ReflectionMethod(\App\Services\UserBotCryptoOrderVerifier::class, 'notifyBuyer');

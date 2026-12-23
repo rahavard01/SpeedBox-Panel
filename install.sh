@@ -211,6 +211,8 @@ need sha256sum
 need openssl
 PROJECT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd "$PROJECT_DIR"
+step "Checking panel runtime prerequisites"
+bash scripts/smartdns/runtime-prerequisites.sh panel
 step "Checking and installing the bundled SpeedBox node release"
 bash scripts/build-agent.sh
 
@@ -397,6 +399,10 @@ else
   warn "systemd is unavailable; run php artisan queue:work --queue=deployments,default with your process manager."
 fi
 
+
+if command -v runuser >/dev/null && [[ "$WEB_USER" != root ]]; then
+  runuser -u "$WEB_USER" -- "$(command -v php)" artisan smartdns:refresh-knowledge --enqueue || warn "Knowledge refresh will retry on the panel schedule."
+fi
 
 # ========== Create/Update Admin ==========
 step "Creating/Updating admin user"

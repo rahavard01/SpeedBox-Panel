@@ -3,21 +3,33 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Growth\{ContestBot, FriendContest, GiftBot};
+use App\Services\Store\StoreBot;
+use App\Services\UserBot\{BotAccountMenu, BotAccounts, BotUsername};
+use Illuminate\Support\Facades\{Cache, Schema};
 use App\Models\UserBotSession;
+use App\Services\BotAccountMessages;
 use App\Models\UserBotSetting;
 use App\Services\UserBot\UserBotKeyboard;
+use App\Services\UserBot\UserBotConnectionGuides;
+use App\Services\UserBot\BotOrderMessages;
 use App\Services\UserBot\UserBotPlanGroups;
 use App\Services\UserBot\UserBotTelegram;
+use App\Services\TelegramBroadcast\BroadcastQueue;
 use Illuminate\Http\Request;
 use App\Services\UserBot\UserBotAccountResolver;
 use App\Models\UserBotPlan;
 use App\Models\UserBotOrder;
 use App\Services\UserBot\UserBotCardOrderApprovalService;
+use App\Services\UserBot\UserBotFinanceReport;
 use App\Services\UserBot\UserBotOrderDeliveryService;
 use App\Services\UserBot\UserBotCardPaymentIntentService;
+use App\Services\UserBot\UserBotOfferChanged;
+use App\Services\UserBot\UserBotOffers;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use App\Services\PartnerTariffAccessService;
+use App\Services\TariffConnectionPolicy;
+use App\Services\UserBot\UserBotOrderProcessor;
 use App\Services\CryptoRateService;
 use App\Services\UserBotCryptoOrderVerifier;
 use App\Models\CryptoPaymentOption;
@@ -64,6 +76,25 @@ class UserBotWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
 
+        if ((int) $chatId < 0 || data_get($message, 'chat.type', 'private') !== 'private'
+            || ($telegramUserId && (string) $chatId !== (string) $telegramUserId)) {
+            return response()->json(['ok' => true]);
+        }
+        $process = fn () =>
+            $this->processMessage($setting, $request, $message, $callbackQuery, $chatId, $telegramUserId,
+                $telegramUsername, $text, $callbackQueryId, $callbackMessageId, $photo, $document);
+        return app()->bound('cache') ? Cache::lock("userbot:chat:{$setting->id}:{$chatId}", 120)->block(10, $process) : $process();
+    }
+
+    private function processMessage($setting, $request, $message, $callbackQuery, $chatId, $telegramUserId,
+        $telegramUsername, $text, $callbackQueryId, $callbackMessageId, $photo, $document)
+    {
+        $multi = Schema::hasTable('user_bot_accounts');
+        $managerMessage = !$callbackQuery && (string) $chatId === (string) $setting->owner_telegram_chat_id;
+        if ($managerMessage && app(BroadcastQueue::class)->seen($setting->bot_token, (string) $chatId, (int) data_get($message, 'message_id'), (int) $request->input('update_id'))) {
+            return response()->json(['ok' => true]);
+        }
+
         $session = UserBotSession::updateOrCreate(
             [
                 'setting_id' => $setting->id,
@@ -77,9 +108,37 @@ class UserBotWebhookController extends Controller
 
         $bot = new UserBotTelegram($setting->bot_token);
 
-        if (!in_array($text, ['', '/start', '⬅️ بازگشت'], true) && $session->state === 'buy_waiting_receipt') {
-            $this->deletePendingPaymentMessage($bot, $session);
-        }        
+        // Old Telegram buttons must never enter an unrelated checkout flow.
+        if ($callbackQuery && str_starts_with($text, 'tools:')) {
+            if ($callbackQueryId) $bot->answerCallbackQuery($callbackQueryId, 'این گزینه دیگر در دسترس نیست.');
+            return response()->json(['ok'=>true]);
+        }
+
+        if (!$callbackQuery && $telegramUserId && str_starts_with($text, '/start fc_')) {
+            $joined = FriendContest::channel($setting) ? $this->isUserJoinedChannel($setting, $session) : null;
+            FriendContest::enter($setting, $session, substr($text, 7), $joined);
+            if (FriendContest::channel($setting) && $joined===null) {
+                $this->channelUnavailable($bot,$setting,$session);
+            } elseif (FriendContest::channel($setting) && !$joined) {
+                $this->sendForceChannelJoinMessage($bot, $setting, $session);
+            } elseif ($session->state !== 'buy_waiting_receipt') {
+                $this->sendHome($bot, $setting, $session);
+            }
+            return response()->json(['ok' => true]);
+        }
+
+        if ($callbackQuery ? str_starts_with($text, UserBotFinanceReport::CALLBACK) : $text === UserBotFinanceReport::MENU) {
+            if (data_get($message, 'chat.type') === 'private'
+                && (string) $chatId === (string) $setting->owner_telegram_chat_id
+                && (string) $telegramUserId === (string) $chatId
+                && $session->state === 'manager') {
+                app(UserBotFinanceReport::class)->handle($bot, $setting, $chatId, $text, $callbackQueryId, $callbackMessageId);
+            } elseif ($callbackQueryId) {
+                $bot->answerCallbackQuery($callbackQueryId);
+            }
+
+            return response()->json(['ok' => true]);
+        }
 
         $isVolumePartner = $this->isVolumePartner($setting);
         $isBothPartner = $this->isBothPartner($setting);
@@ -88,6 +147,12 @@ class UserBotWebhookController extends Controller
             ? $this->isLoggedInVolumeAccount($session)
             : ($isVolumePartner && !$isBothPartner);
 
+        if ($text === '🏠 منوی اصلی' && $session->state === 'store') $text = '/start';
+        if ($text === '⬅️ بازگشت' && $session->state === 'store' && !$callbackQuery
+            && !$this->shouldBlockForChannelJoin($setting,$session,$unknown)
+            && (new StoreBot($bot,$setting,$session))->handle($text,null,(int)data_get($message,'message_id'))) {
+            return response()->json(['ok'=>true]);
+        }
         if ($text === '/start' || $text === '⬅️ بازگشت') {
             if ($session->state === 'buy_waiting_receipt') {
                 $this->expirePendingCardSmsOrder($session);
@@ -129,8 +194,53 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
-            if ($this->shouldBlockForChannelJoin($setting, $session)) {
+            if ($this->shouldBlockForChannelJoin($setting, $session, $unknown)) {
+                if ($unknown) {
+                    $this->channelUnavailable($bot,$setting,$session);
+                    return response()->json(['ok'=>true]);
+                }
                 $this->sendForceChannelJoinMessage($bot, $setting, $session);
+                return response()->json(['ok' => true]);
+            }
+
+            if ($text === StoreBot::BACK && ($session->state_data['order_type'] ?? '') === 'store') {
+                $data = $session->state_data;
+                if (in_array($session->state, ['buy_waiting_receipt','buy_select_crypto_option'], true)) {
+                    foreach (['payment_message_id','card_offer_order_id','card_sms_order_id','card_sms_payable_amount','card_sms_expires_at'] as $k) unset($data[$k]);
+                    $session->update(['state'=>'buy_select_payment_method','state_data'=>$data]);
+                    $this->sendPaymentMethodSelection($bot,$setting,$session,$chatId);
+                    return response()->json(['ok'=>true]);
+                }
+                if ($session->state==='buy_select_payment_method' && (new StoreBot($bot,$setting,$session))->resume($data)) {
+                    return response()->json(['ok'=>true]);
+                }
+            }
+
+            if ($multi && $text === BotAccounts::BACK) {
+                if (str_starts_with((string) $session->state, 'accounts_')
+                    && (new BotAccountMenu($bot, $setting, $session))->handle($text)) {
+                    return response()->json(['ok' => true]);
+                }
+                $data = $session->state_data ?? [];
+                if (in_array($session->state,['buy_select_payment_method','buy_waiting_offer_code'],true) && isset($data['previous_state'])) {
+                    $session->update(['state' => 'buy_username']);
+                    $this->askUsername($bot, $chatId);
+                    return response()->json(['ok' => true]);
+                }
+                if ($session->state === 'buy_username' && isset($data['previous_state'])) {
+                    $previous = $data['previous_data'];
+                    $session->update(['state' => $data['previous_state'], 'state_data' => $previous]);
+                    if ($data['previous_state'] === 'buy_waiting_volume_gb') {
+                        $bot->sendMessage($chatId, 'لطفاً مقدار حجم مورد نظر را به گیگ وارد کنید:', UserBotKeyboard::back());
+                    } else {
+                        $bot->sendMessage($chatId, 'لطفاً مدت زمان مورد نظر را انتخاب کنید:', UserBotKeyboard::plans($previous['plans']));
+                    }
+                    return response()->json(['ok' => true]);
+                }
+            }
+
+            if ($text === '⬅️ بازگشت' && $session->state === 'help_select_platform') {
+                $this->handleConnectionHelp($bot, $setting, $session, '📘 راهنمای اتصال');
                 return response()->json(['ok' => true]);
             }
 
@@ -170,7 +280,18 @@ class UserBotWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
    
-        if ($this->shouldBlockForChannelJoin($setting, $session)) {
+        $giftAction = $callbackQuery ? str_starts_with($text, 'gift:')
+            : (in_array($text, [GiftBot::MENU, GiftBot::HISTORY, '/start gifts'], true) || str_starts_with($text, '/start g_'));
+        $giftAction = $giftAction && data_get($message, 'chat.type') === 'private' && $telegramUserId && (string)$telegramUserId === (string)$chatId;
+        $giftKey = 'growth:join:'.$setting->id.':'.$session->id;
+        if ($this->shouldBlockForChannelJoin($setting, $session, $unknown)) {
+            if ($giftAction && !$callbackQuery) Cache::put($giftKey, $text, 900);
+            if ($unknown) {
+                if ($callbackQueryId) $bot->answerCallbackQuery($callbackQueryId);
+                $this->channelUnavailable($bot,$setting,$session);
+                return response()->json(['ok'=>true]);
+            }
+            if ($text==='channel_retry' && $callbackQueryId) $bot->answerCallbackQuery($callbackQueryId);
             if ($text === 'userbot_check_join') {
                 if ($callbackQueryId) {
                     $bot->answerCallbackQuery($callbackQueryId, '❌ هنوز عضو کانال نیستید', true);
@@ -183,6 +304,56 @@ class UserBotWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
 
+        if ($telegramUserId && ($session->state==='store' || in_array($text,[StoreBot::MENU,StoreBot::HISTORY,'/paysupport'],true)
+            || ($callbackQuery && str_starts_with($text,'store:')))
+            && (new StoreBot($bot,$setting,$session))->handle($text,$callbackQueryId,(int)data_get($message,'message_id'))) {
+            if (!$callbackQuery && $session->state==='buy_select_payment_method' && ($session->state_data['order_type']??null)==='store') {
+                $this->sendPaymentMethodSelection($bot,$setting,$session,$chatId);
+            }
+            return response()->json(['ok'=>true]);
+        }
+
+        if ($callbackQuery && str_starts_with($text,'country:')) {
+            $bot->countryCallback((string)$chatId,(string)$telegramUserId,$text,(string)$callbackQueryId,(int)$callbackMessageId);
+            return response()->json(['ok'=>true]);
+        }
+        if ($callbackQuery && $text==='channel_retry') $text='userbot_check_join';
+        if ($callbackQuery && $telegramUserId && preg_match('/^contest:(menu|terms|results):([1-9][0-9]*)$/D',$text,$match)) {
+            if ($callbackQueryId) $bot->answerCallbackQuery($callbackQueryId);
+            ContestBot::show($bot,$setting,$session,$match[1],(int)$match[2]);
+            return response()->json(['ok'=>true]);
+        }
+        if ($text === 'userbot_check_join' && $telegramUserId) {
+            FriendContest::joined($setting, $session);
+        }
+
+        if (!$callbackQuery && $text === '📜 شرایط کمپین') $text = ContestBot::TERMS;
+        if (!$callbackQuery && $telegramUserId && in_array($text, [ContestBot::MENU, ContestBot::SHARE, ContestBot::TERMS], true)) {
+            ContestBot::show($bot, $setting, $session, match ($text) {
+                ContestBot::SHARE => 'share', ContestBot::TERMS => 'conditions', default => 'menu',
+            });
+            return response()->json(['ok' => true]);
+        }
+
+        if ($giftAction && $callbackQuery && $text === 'gift:home') {
+            // An old inline message must not cancel a newer payment or discard its receipt.
+            if ($session->state === 'buy_waiting_receipt') {
+                $bot->answerCallbackQuery($callbackQueryId, 'ابتدا پرداخت را تکمیل کنید یا از دکمهٔ بازگشتِ پرداخت استفاده کنید.', true);
+                return response()->json(['ok' => true]);
+            }
+            $bot->answerCallbackQuery($callbackQueryId);
+            if ((string) $chatId !== (string) $setting->owner_telegram_chat_id && $session->state !== 'manager') {
+                $session->update(['state' => null, 'state_data' => null]);
+                $this->sendHome($bot, $setting, $session);
+            }
+            return response()->json(['ok' => true]);
+        }
+
+        if ($giftAction) {
+            app(GiftBot::class)->handle($bot,$setting,$session,$text,$callbackQueryId);
+            return response()->json(['ok'=>true]);
+        }
+
         if ($text === 'userbot_check_join') {
             if ($callbackQueryId) {
                 $bot->answerCallbackQuery($callbackQueryId, 'عضویت شما تایید شد');
@@ -193,6 +364,10 @@ class UserBotWebhookController extends Controller
             }
 
             $bot->sendMessage($chatId, "✅ عضویت شما تایید شد");
+            if (app()->bound('cache') && ($resume = Cache::pull($giftKey))) {
+                app(GiftBot::class)->handle($bot,$setting,$session,$resume,null);
+                return response()->json(['ok'=>true]);
+            }
             $this->sendHome($bot, $setting, $session);
             return response()->json(['ok' => true]);
         }
@@ -239,53 +414,18 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
-            $messageId = data_get($message, 'message_id');
-
+            $messageId = $managerMessage ? (int) data_get($message, 'message_id') : 0;
             if (!$messageId) {
-                $bot->sendMessage($chatId, "⚠️ پیام قابل ارسال نیست", UserBotKeyboard::back());
                 return response()->json(['ok' => true]);
             }
 
-            $chatIds = UserBotSession::where('setting_id', $setting->id)
-                ->whereNotNull('telegram_chat_id')
-                ->where('telegram_chat_id', '!=', (string) $chatId)
-                ->pluck('telegram_chat_id')
-                ->unique()
-                ->values();
+            $queue = app(BroadcastQueue::class);
+            $keyboard = UserBotKeyboard::manager();
+            $result = $queue->webhook($setting->bot_token, 'users', (int) $setting->id, $session,
+                'manager_broadcast_waiting', ['state' => 'manager', 'state_data' => null],
+                (string) $chatId, $messageId, (int) $request->input('update_id'), $keyboard);
 
-            $sent = 0;
-            $failed = 0;
-
-            foreach ($chatIds as $targetChatId) {
-                try {
-                    $res = Http::timeout(15)->post("https://api.telegram.org/bot{$setting->bot_token}/copyMessage", [
-                        'chat_id' => (string) $targetChatId,
-                        'from_chat_id' => (string) $chatId,
-                        'message_id' => (int) $messageId,
-                    ]);
-
-                    if ((bool) data_get($res->json(), 'ok')) {
-                        $sent++;
-                    } else {
-                        $failed++;
-                    }
-                } catch (\Throwable $e) {
-                    $failed++;
-                }
-            }
-
-            $session->update([
-                'state' => 'manager',
-                'state_data' => null,
-            ]);
-
-            $bot->sendMessage(
-                $chatId,
-                "✅ پیام گروهی با موفقیت برای {$sent} اکانت تلگرام ارسال شد",
-                UserBotKeyboard::manager()
-            );
-
-            return response()->json(['ok' => true]);
+            return response()->json($queue->webhookReply($result, (string) $chatId, $keyboard));
         }
 
         if ($text === '❓ سوالات متداول') {
@@ -358,7 +498,7 @@ class UserBotWebhookController extends Controller
                 $bot->sendMessage(
                     $chatId,
                     "⚠️ پشتیبانی تنظیم نشده است",
-                    $session->is_logged_in ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])) : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
+                    $session->is_logged_in ? UserBotKeyboard::forSession($session, $setting) : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
                 );
 
                 return response()->json(['ok' => true]);
@@ -438,7 +578,7 @@ class UserBotWebhookController extends Controller
                 $chatId,
                 "✅ پرداخت شما ثبت شد و سفارش در حال بررسی می‌باشد.\n\nپس از تأیید تراکنش، سفارش شما به‌صورت خودکار انجام خواهد شد.",
                 $session->is_logged_in
-                    ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
+                    ? UserBotKeyboard::forSession($session, $setting)
                     : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
             );
 
@@ -477,7 +617,10 @@ class UserBotWebhookController extends Controller
 
                 return response()->json(['ok' => true]);
             }
-            $order->update(['status' => 'cancelled']);
+            if (!DB::transaction(function () use ($order) {
+                $locked=UserBotOrder::where('status','crypto_pending')->whereNull('crypto_paid_at')->lockForUpdate()->find($order->id);
+                return $locked && $locked->update(['status'=>'cancelled']);
+            },3)) return response()->json(['ok'=>true]);
 
             if ($callbackMessageId) {
                 $bot->editMessageReplyMarkup($chatId, $callbackMessageId);
@@ -487,7 +630,7 @@ class UserBotWebhookController extends Controller
                 $chatId,
                 "✅ سفارش رمزارزی شما لغو شد.",
                 $session->is_logged_in
-                    ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
+                    ? UserBotKeyboard::forSession($session, $setting)
                     : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
             );
 
@@ -820,11 +963,10 @@ class UserBotWebhookController extends Controller
 
             $orderNo = $this->orderNumber($order);
 
-            $order->update([
-                'status' => 'rejected',
-                'rejected_at' => now(),
-                'card_sms_match_key' => null,
-            ]);
+            if (!DB::transaction(function () use ($order) {
+                $locked=UserBotOrder::where('status','pending')->whereNull('payment_confirmed_at')->lockForUpdate()->find($order->id);
+                return $locked && $locked->update(['status'=>'rejected','rejected_at'=>now(),'card_sms_match_key'=>null]);
+            },3)) return response()->json(['ok'=>true]);
 
             $bot->sendMessage($chatId, "❌ سفارش شماره {$orderNo} رد شد", UserBotKeyboard::manager());
             $this->deleteBuyerPaymentMessage($bot, $order);
@@ -840,27 +982,51 @@ class UserBotWebhookController extends Controller
             if ($buyerSession) {
                 $bot->sendMessage(
                     $buyerSession->telegram_chat_id,
-                    "❌ رسید شما رد شد\n\n🧾 شماره سفارش: <b>{$orderNo}</b>",
-                    $buyerSession->is_logged_in ? UserBotKeyboard::user($this->isLoggedInVolumeAccount($buyerSession), app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($buyerSession->account_snapshot ?: [])) : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
+                    "❌ رسید پرداخت شما تأیید نشد\n\n🧾 شماره سفارش: <b>{$orderNo}</b>\n\nبرای پیگیری سفارش با پشتیبانی تماس بگیرید.",
+                    $buyerSession->is_logged_in ? UserBotKeyboard::forSession($buyerSession, $setting) : (new BotAccounts($setting,$buyerSession))->guestHome($isVolumePartner && !$isBothPartner)
                 );
             }
 
             return response()->json(['ok' => true]);
         }
 
-        if ($text === '🔐 ورود') {
+        if ($multi && !$callbackQuery && $session->state !== 'manager') {
+            if ($session->state === 'buy_username') {
+                $data = $session->state_data;
+                try {
+                    unset($data['offer_step_done'],$data['offer_code']);
+                    $data['requested_email'] = BotUsername::requested($text, (string) DB::table('panel_users')->where('id', $setting->owner_id)->value('code'));
+                } catch (\DomainException $e) {
+                    $this->askUsername($bot, $chatId, '⚠️ '.e($e->getMessage()));
+                    return response()->json(['ok' => true]);
+                }
+                $session->update(['state' => 'buy_select_payment_method',
+                    'state_data' => $this->withOfferQuote($setting, $session, $data, $data['offer_code'] ?? null)]);
+                $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId);
+                return response()->json(['ok' => true]);
+            }
+            if ($session->state === 'buy_waiting_receipt' && $text !== '' && !$photo && !$document) {
+                $bot->sendMessage($chatId, BotOrderMessages::receiptPrompt(!empty($session->state_data['card_sms_order_id'])), UserBotKeyboard::back());
+                return response()->json(['ok' => true]);
+            }
+            if ((new BotAccountMenu($bot, $setting, $session))->handle($text)) {
+                return response()->json(['ok' => true]);
+            }
+        }
+
+        if (!$multi && $text === '🔐 ورود') {
             $session->update(['state' => 'waiting_login_link']);
             $bot->sendMessage($chatId, "🔐 لطفاً لینک اکانت خود را ارسال کنید", UserBotKeyboard::back());
             return response()->json(['ok' => true]);
         }
 
-        if ($session->state === 'waiting_login_link') {
+        if (!$multi && $session->state === 'waiting_login_link') {
             $resolved = app(UserBotAccountResolver::class)->resolve($setting, $text);
 
             if (!$resolved) {
                 $bot->sendMessage(
                     $chatId,
-                    "⛔ دسترسی غیرمجاز\n\nلطفاً لینک صحیح اکانت خود را ارسال کنید",
+                    "⛔️ دسترسی غیرمجاز\n\nلطفاً لینک صحیح اکانت خود را ارسال کنید.",
                     UserBotKeyboard::back()
                 );
 
@@ -876,12 +1042,12 @@ class UserBotWebhookController extends Controller
                 'state_data' => null,
             ]);
 
-            $username = $this->formatUsername($resolved['email'] ?? null);
+            $account = DB::table('v2_user')->where('id', $resolved['snapshot']['id'])->first() ?? (object) $resolved['snapshot'];
 
             $bot->sendMessage(
                 $chatId,
-                "✅ ورود با موفقیت انجام شد\n\n👤 اکانت: <code>{$username}</code>",
-                UserBotKeyboard::user($this->isSnapshotVolumeAccount($resolved['snapshot'] ?? []), app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
+                "✅ ورود با موفقیت انجام شد\n\n".BotAccountMessages::identity($account),
+                UserBotKeyboard::forSession($session, $setting)
             );
 
             return response()->json(['ok' => true]);
@@ -958,23 +1124,8 @@ class UserBotWebhookController extends Controller
             $subscribeUrl = \App\Utils\Helper::getSubscribeUrl((string) $resolved['token']);
             $accountInfo = $resolver->accountInfoText($resolved['snapshot'], $subscribeUrl);
             $account=DB::table('v2_user')->where('email',$resolved['email'])->first();
-            $keyboard=UserBotKeyboard::user($this->isSnapshotVolumeAccount($resolved['snapshot']??[]),app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot?:[]));
-            if (($account->service_type ?? 'v2ray') === 'anyconnect') {
-                $bot->sendMessage($chatId, $accountInfo, $keyboard);
-            } elseif(($account->service_type??'v2ray')==='wireguard') {
-                $bot->sendMessage($chatId, $accountInfo, $keyboard);
-                try {
-                    $bot->sendWireGuardProfiles($chatId, $account, $keyboard);
-                } catch (\Throwable $e) {
-                    report($e);
-                    $message = $e instanceof \Symfony\Component\HttpKernel\Exception\HttpException
-                        ? ($e->getMessage() ?: 'پروفایل اتصال فعالی موجود نیست؛ وضعیت حساب یا سرویس را بررسی کنید.')
-                        : 'ارسال پروفایل‌ها کامل نشد؛ از مشاهده اطلاعات کاربری دوباره تلاش کنید.';
-                    $bot->sendMessage($chatId, e($message), $keyboard);
-                }
-            } else {
-                $bot->sendQrPhotoOrMessage($chatId, $subscribeUrl, $accountInfo, $keyboard);
-            }
+            $keyboard=UserBotKeyboard::forSession($session, $setting);
+            $bot->sendAccount($chatId, $account, $subscribeUrl, $accountInfo, $keyboard);
 
             return response()->json(['ok' => true]);
         }
@@ -995,17 +1146,25 @@ class UserBotWebhookController extends Controller
             $live = DB::table('v2_user')->where('email', $session->account_email)->first();
             if (!$live) { $bot->sendMessage($chatId, '⚠️ اکانت یافت نشد؛ دوباره وارد شوید.'); return response()->json(['ok' => true]); }
             $reserveService = app(\App\Services\SubscriptionReservationService::class);
-            $freshSnapshot = array_intersect_key((array) $live, array_flip(['id', 'email', 'plan_id', 'account_plan_name', 'account_group_type', 'account_tariff_group_id', 'account_plan_key', 'transfer_enable', 'u', 'd', 'expired_at', 'banned', 'last_reset_at', 'reset_count', 'traffic_warning_version']));
+            $freshSnapshot = array_intersect_key((array) $live, array_flip(['id', 'email', 'plan_id', 'account_plan_name', 'account_group_type', 'account_tariff_group_id', 'account_plan_key', 'transfer_enable', 'u', 'd', 'expired_at', 'banned', 'service_type', 'device_limit', 'last_reset_at', 'reset_count', 'traffic_warning_version']));
             $freshSnapshot['reservation'] = $reserveService->current((int) $live->id);
             $session->update(['account_snapshot' => $freshSnapshot]);
             $isVolumeAccount = app(\App\Services\AccountTariffResolver::class)->isVolume($live);
+            if ($text === '➕ خرید ترافیک' && ($live->service_type ?? '') === 'smartdns') {
+                $bot->sendMessage($chatId, "ℹ️ ترافیک سرویس Smart DNS نامحدود است.\n\nنیازی به خرید ترافیک اضافه نیست.");
+                return response()->json(['ok' => true]);
+            }
             if ($text === '➕ خرید ترافیک' && !$isVolumeAccount && !$reserveService->periodic($live)) {
                 $bot->sendMessage($chatId, '⚠️ خرید ترافیک اضافه برای این طرح فعال نیست؛ از گزینه «🔄 تمدید اکانت» استفاده کنید.');
                 return response()->json(['ok' => true]);
             }
             if ($text === '🔄 تمدید اکانت' || $isVolumeAccount) {
                 try { $reserveService->assertAvailable($live); }
-                catch (\DomainException $e) { $bot->sendMessage($chatId, '⚠️ '.e($e->getMessage())); return response()->json(['ok' => true]); }
+                catch (\DomainException $e) {
+                    $reserve = $reserveService->current((int) $live->id);
+                    $bot->sendMessage($chatId, $reserve ? BotAccountMessages::alreadyReserved($live, $reserve) : '⚠️ '.e($e->getMessage()));
+                    return response()->json(['ok' => true]);
+                }
             }
 
             if ($text === '➕ خرید ترافیک') {
@@ -1021,7 +1180,7 @@ class UserBotWebhookController extends Controller
                         ? $this->isVolumePlanKey((string) $p->plan_key)
                         : $this->isTrafficPlanKey((string) $p->plan_key)
                     )
-                    ->filter(fn ($p) => $this->ownerCanSeeUserBotPlan($setting, (string) $p->plan_key))
+                    ->filter(fn ($p) => UserBotPlan::availableTo($setting, (string) $p->plan_key))
                     ->values();
 
                 $trafficPlans = app(\App\Services\UserBot\UserBotTrafficPricing::class)->forAccount(
@@ -1030,7 +1189,7 @@ class UserBotWebhookController extends Controller
                 );
 
                 if ($trafficPlans->isEmpty()) {
-                    $bot->sendMessage($chatId, "⚠️ تعرفه فروش ترافیک برای طرح اکانت شما فعال نیست؛ با پشتیبانی تماس بگیرید", UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])));
+                    $bot->sendMessage($chatId, "⚠️ تعرفه فروش ترافیک برای طرح اکانت شما فعال نیست؛ با پشتیبانی تماس بگیرید", UserBotKeyboard::forSession($session, $setting));
                     return response()->json(['ok' => true]);
                 }
 
@@ -1073,61 +1232,25 @@ class UserBotWebhookController extends Controller
                     ],
                 ]);
 
-                $hasNoTrafficReset = !$isVolumeAccount
-                    && !app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []);
-
-                $timeAccountWarning = $isVolumeAccount
-                    ? ''
-                    : "⚠️ <b>نکات مهم:</b>\n"
-                        . ($hasNoTrafficReset ? '' : "• ترافیک اضافه تابع زمان بازنشانی ترافیک طرح فعلی است.\n")
-                        . "• خرید ترافیک اضافه باعث تمدید اکانت نمی‌شود. برای تمدید، از گزینه «🔄 تمدید اکانت» استفاده کنید.\n\n";
-
-                $bot->sendMessage(
-                    $chatId,
-                    "➕ <b>" . ($isVolumeAccount ? "خرید ترافیک" : "خرید ترافیک اضافه") . "</b>\n\n"
-                    . "👤 نام کاربری: <code>" . $this->formatUsername($session->account_email) . "</code>\n"
-                    . "💰 قیمت هر گیگ: <b>" . number_format((int) $trafficPlan->price) . " تومان</b>\n\n"
-                    . $timeAccountWarning
-                    . ($isVolumeAccount ? \App\Services\VolumeTrafficPolicy::label(\App\Services\VolumeTrafficPolicy::minimumForPlanKey((string) $trafficPlan['plan_key'])) . "\n\n" : '')
-                    . "لطفاً مقدار ترافیک مورد نظر را به گیگ وارد کنید:",
-                    UserBotKeyboard::back()
-                );
+                $bot->sendMessage($chatId, BotOrderMessages::trafficPrompt($live, (int) $trafficPlan->price,
+                    $isVolumeAccount ? '' : '⚠️ خرید ترافیک اضافه باعث تمدید اعتبار اکانت نمی‌شود.',
+                    $isVolumeAccount ? \App\Services\VolumeTrafficPolicy::label(\App\Services\VolumeTrafficPolicy::minimumForPlanKey((string) $trafficPlan->plan_key)) : ''),
+                    UserBotKeyboard::back());
 
                 return response()->json(['ok' => true]);
             }
 
             if ($text === '🔄 تمدید اکانت') {
 
-                if ($isVolumeAccount) {
-                    $bot->sendMessage($chatId, "⚠️ برای پلن حجمی، گزینه تمدید فعال نیست", UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])));
+                if ($isVolumeAccount && !\App\Services\Growth\Gifts::isTrial($live)) {
+                    $bot->sendMessage($chatId, "⚠️ برای پلن حجمی، گزینه تمدید فعال نیست", UserBotKeyboard::forSession($session, $setting));
                     return response()->json(['ok' => true]);
                 }
 
-                $plans = UserBotPlan::orderedForSetting((int) $setting->id)
-                    ->filter(fn ($p) => $this->ownerCanSeeUserBotPlan($setting, (string) $p->plan_key))
-                    ->reject(fn ($p) =>
-                        $this->isVolumePlanKey((string) $p->plan_key)
-                        || $this->isTrafficPlanKey((string) $p->plan_key)
-                        || $this->isTestPlan($p)
-                        || (string) $p->plan_key === '1m_noexp' || str_ends_with((string) $p->plan_key, '_1m_noexp')
-                    );
-
-                $plans = $plans->filter(function ($p) use ($live, $reserveService) {
-                    if($this->serviceOfBotPlan((string)$p->plan_key)!==($live->service_type??'v2ray'))return false;
-                    $key = (string) $p->plan_key;
-                    $groupId = (int) ($live->account_tariff_group_id ?? 0);
-                    if (preg_match('/^(\d+)_(.+)$/', $key, $m)) { $groupId = (int) $m[1]; $key = $m[2]; }
-                    $planId = DB::table('panel_plan')->where('tariff_group_id', $groupId)->where('plan_key', $key)->where('enable', 1)->value('v2_plan_id');
-                    if(!$planId)return false;
-                    $plan=DB::table('v2_plan')->find($planId);
-                    if (!$plan || !\App\Services\SubscriptionServiceType::sameServer($live, $plan)) return false;
-                    $mode=(int)\App\Services\RuntimeSetting::get('renew_order_event_id',2);
-                    return $reserveService->ended($live) || !$reserveService->periodic($live) || in_array($mode,[2,3],true)
-                        || $reserveService->periodic((object)['plan_id'=>$planId])===$reserveService->periodic($live);
-                })->values();
+                $plans = (new BotAccounts($setting, $session))->renewalPlans($live);
 
                 if ($plans->isEmpty()) {
-                    $bot->sendMessage($chatId, "⚠️ طرح تمدید فعالی برای اکانت شما وجود ندارد؛ از گزینه «🛒 خرید اکانت» استفاده کنید.", UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])));
+                    $bot->sendMessage($chatId, "⚠️ طرح تمدید فعالی برای اکانت شما وجود ندارد؛ از گزینه «🛒 خرید اکانت» استفاده کنید.", UserBotKeyboard::forSession($session, $setting));
                     return response()->json(['ok' => true]);
                 }
 
@@ -1148,7 +1271,7 @@ class UserBotWebhookController extends Controller
 
                 $bot->sendMessage(
                     $chatId,
-                    "🔄 لطفاً طرح مورد نظر برای تمدید را انتخاب کنید:",
+                    "لطفاً طرح تمدید را انتخاب کنید:",
                     $this->planGroupKeyboard($session)
                 );
 
@@ -1174,22 +1297,17 @@ class UserBotWebhookController extends Controller
                 ],
             ]);
 
-            $bot->sendMessage(
-                $chatId,
-                "➕ <b>خرید ترافیک</b>\n\n"
-                . "👤 نام کاربری: <code>" . $this->formatUsername($session->account_email) . "</code>\n"
-                . "💰 قیمت هر گیگ: <b>" . number_format((int) ($trafficPlan['price'] ?? 0)) . " تومان</b>\n\n"
-                . ($isVolumeAccount ? \App\Services\VolumeTrafficPolicy::label(\App\Services\VolumeTrafficPolicy::minimumForPlanKey((string) $trafficPlan['plan_key'])) . "\n\n" : '')
-                . "لطفاً مقدار ترافیک مورد نظر را به گیگ وارد کنید:",
-                UserBotKeyboard::back()
-            );
+            $account = DB::table('v2_user')->where('email', $session->account_email)->first() ?? (object) ($session->account_snapshot ?? []);
+            $bot->sendMessage($chatId, BotOrderMessages::trafficPrompt($account, (int) ($trafficPlan['price'] ?? 0),
+                minimum: \App\Services\VolumeTrafficPolicy::label(\App\Services\VolumeTrafficPolicy::minimumForPlanKey((string) $trafficPlan['plan_key']))),
+                UserBotKeyboard::back());
 
             return response()->json(['ok' => true]);
         }
 
-        if ($session->state === 'buy_select_service' && in_array($text, \App\Services\SubscriptionServiceType::BOT_LABELS, true)) {
-            $type = array_search($text, \App\Services\SubscriptionServiceType::BOT_LABELS, true);
-            $plans=collect($session->state_data['plans']??[])->filter(fn($p)=>$p['service_type']===$type)->values();
+        if ($session->state === 'buy_select_service' && in_array($text, BotAccountMessages::SERVICE_OPTIONS, true)) {
+            $type = array_search($text, BotAccountMessages::SERVICE_OPTIONS, true);
+            $plans=collect($session->state_data['plans']??[])->filter(fn ($p) => BotAccountMessages::serviceOption($p['service_type']) === $type)->values();
             $session->update(['state'=>'buy_select_group','state_data'=>['plans'=>$plans->all()]]);
             $bot->sendMessage($chatId,'طرح مورد نظر را انتخاب کنید:',$this->planGroupKeyboard($session));
             return response()->json(['ok'=>true]);
@@ -1206,13 +1324,13 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
-            if ($session->state === 'buy_select_group' && $plans->count() === 1 && $this->isVolumePlanKey((string)($plans->first()['plan_key'] ?? ''))) {
+            if ($plans->count() === 1 && $this->isVolumePlanKey((string)($plans->first()['plan_key'] ?? ''))) {
                 $selected = $plans->first();
 
                 $session->update([
                     'state' => 'buy_waiting_volume_gb',
                     'state_data' => [
-                        'order_type' => 'buy_account',
+                        'order_type' => $session->state === 'renew_select_group' ? 'renew_account' : 'buy_account',
                         'selected_plan' => $selected,
                     ],
                 ]);
@@ -1230,45 +1348,40 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
+            $keyboardPlans = $plans->map(function (array $plan) use ($setting, $session) {
+                $quote = app(UserBotOffers::class)->quote($setting, $session, $plan['plan_key'], 1);
+                return $plan + ['has_offer' => !empty($quote['id'])];
+            })->all();
             $session->update([
                 'state' => $session->state === 'buy_select_group' ? 'buy_select_plan' : 'renew_select_plan',
-                'state_data' => [
-                    'plans' => $plans->all(),
-                ],
+                'state_data' => ['plans' => $keyboardPlans],
             ]);
 
             $bot->sendMessage(
                 $chatId,
-                "🧾 لطفاً طرح مورد نظر را انتخاب کنید:",
-                UserBotKeyboard::plans($plans->all())
+                "مدت اکانت را برای طرح «".BotAccountMessages::display((string) $plans->first()['group_name'])."» انتخاب کنید:",
+                UserBotKeyboard::plans($keyboardPlans)
             );
 
             return response()->json(['ok' => true]);
         }
 
-        if ($session->state === 'renew_select_plan' && str_starts_with($text, '🧾 ')) {
-            $title = trim(str_replace('🧾 ', '', $text));
-            $title = trim(preg_replace('/\s+-\s+[\d,]+\s+تومان$/u', '', $title));
-            $title = trim(preg_replace('/\s+-\s+هر گیگ\s+[\d,]+\s+تومان$/u', '', $title));
+        if ($session->state === 'renew_select_plan' && (str_starts_with($text, '📅 ') || str_starts_with($text, '🧾 '))) {
             $stateData = $session->state_data ?: [];
-
-            $selected = collect($stateData['plans'] ?? [])->firstWhere('title', $title);
+            $selected = UserBotKeyboard::selectedPlan($stateData['plans'] ?? [], $text);
 
             if (!$selected) {
                 $bot->sendMessage($chatId, "⚠️ طرح انتخاب‌شده معتبر نیست", UserBotKeyboard::back());
                 return response()->json(['ok' => true]);
             }
 
-            $amount = (int) $selected['price'];
-
             $session->update([
                 'state' => 'buy_select_payment_method',
-                'state_data' => [
+                'state_data' => $this->withOfferQuote($setting, $session, [
                     'order_type' => 'renew_account',
                     'selected_plan' => $selected,
-                    'amount' => $amount,
                     'traffic_gb' => null,
-                ],
+                ]),
             ]);
 
             $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId);
@@ -1277,13 +1390,9 @@ class UserBotWebhookController extends Controller
 
         }
 
-        if ($session->state === 'buy_select_plan' && str_starts_with($text, '🧾 ')) {
-            $title = trim(str_replace('🧾 ', '', $text));
-            $title = trim(preg_replace('/\s+-\s+[\d,]+\s+تومان$/u', '', $title));
-            $title = trim(preg_replace('/\s+-\s+هر گیگ\s+[\d,]+\s+تومان$/u', '', $title));
+        if ($session->state === 'buy_select_plan' && (str_starts_with($text, '📅 ') || str_starts_with($text, '🧾 '))) {
             $stateData = $session->state_data ?: [];
-
-            $selected = collect($stateData['plans'] ?? [])->firstWhere('title', $title);
+            $selected = UserBotKeyboard::selectedPlan($stateData['plans'] ?? [], $text);
 
             if (!$selected) {
                 $bot->sendMessage($chatId, "⚠️ طرح انتخاب‌شده معتبر نیست", UserBotKeyboard::back());
@@ -1341,19 +1450,15 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
-            $amount = $gb * (int) $selected['price'];
-
-            $session->update([
-                'state' => 'buy_select_payment_method',
-                'state_data' => [
-                    'order_type' => 'buy_account',
-                    'selected_plan' => $selected,
-                    'amount' => $amount,
-                    'traffic_gb' => $gb,
-                ],
-            ]);
-
-            $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId);
+            if (($stateData['order_type'] ?? '') === 'renew_account') {
+                $session->update(['state' => 'buy_select_payment_method',
+                    'state_data' => $this->withOfferQuote($setting, $session, [
+                        'order_type' => 'renew_account', 'selected_plan' => $selected, 'traffic_gb' => $gb,
+                    ])]);
+                $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId);
+            } else {
+                $this->startAccountPurchasePayment($bot, $setting, $session, $chatId, $selected, $gb);
+            }
 
             return response()->json(['ok' => true]);
         }
@@ -1378,7 +1483,7 @@ class UserBotWebhookController extends Controller
 
             if (!$trafficPlan) {
                 $session->update(['state' => null, 'state_data' => null]);
-                $bot->sendMessage($chatId, "⚠️ تعرفه ترافیک پیدا نشد. دوباره تلاش کنید", UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])));
+                $bot->sendMessage($chatId, "⚠️ تعرفه ترافیک پیدا نشد. دوباره تلاش کنید", UserBotKeyboard::forSession($session, $setting));
                 return response()->json(['ok' => true]);
             }
 
@@ -1406,6 +1511,40 @@ class UserBotWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
         
+        if ($session->state === 'buy_waiting_offer_code') {
+            $data = $session->state_data ?? [];
+            if ($text === 'کد تخفیف ندارم') {
+                $data=$this->withOfferQuote($setting,$session,$data);
+                $data['offer_step_done']=true;
+                $session->update(['state'=>'buy_select_payment_method','state_data'=>$data]);
+                $this->sendPaymentMethodSelection($bot,$setting,$session,$chatId);
+                return response()->json(['ok'=>true]);
+            }
+            $code = strtoupper(trim($text));
+            $valid = preg_match('/^[A-Z0-9_-]{3,24}$/D', $code) === 1;
+            $updated = $this->withOfferQuote($setting, $session, $data, $valid ? $code : null);
+            $quote = $updated['offer_quote'] ?? null;
+            if ($quote === null) {
+                $this->refreshOfferQuote($bot, $setting, $session, $chatId);
+                return response()->json(['ok' => true]);
+            }
+            $notice = match ($valid ? $quote['code_error'] : 'invalid') {
+                'invalid' => '⚠️ کد تخفیف نامعتبر است.',
+                'sold_out' => '⚠️ ظرفیت استفاده از این کد به پایان رسیده است.',
+                'buyer_limit' => '⚠️ سقف استفادهٔ شما از این کد به پایان رسیده است.',
+                'unavailable' => '⚠️ این کد برای این سفارش قابل استفاده نیست.',
+                default => $quote['uses_code'] ? '✅ کد تخفیف اعمال شد.' : 'ℹ️ قیمت سفارش با این کد تغییری نمی‌کند.',
+            };
+            if (!$valid || !empty($quote['code_error'])) {
+                $bot->sendMessage($chatId, $notice."\nدوباره کد را وارد کنید", UserBotKeyboard::offerCode());
+                return response()->json(['ok'=>true]);
+            }
+            $updated['offer_step_done']=true;
+            $session->update(['state' => 'buy_select_payment_method', 'state_data' => $updated]);
+            $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId, $notice);
+            return response()->json(['ok' => true]);
+        }
+
         if ($session->state === 'buy_select_payment_method') {
             if (!$this->selectedPlanReady($bot, $setting, $session, $chatId)) return response()->json(['ok' => true]);
             $stateData = $session->state_data ?: [];
@@ -1436,40 +1575,29 @@ class UserBotWebhookController extends Controller
                     return response()->json(['ok' => true]);
                 }
 
-                /*
-                * فقط وقتی قابلیت پیامکی روشن است،
-                * سفارش موقت و مبلغ دقیق ساخته می‌شود.
-                */
-                if ((bool) $setting->card_sms_auto_approve_enabled) {
-                    try {
-                        $cardOrder = app(
-                            UserBotCardPaymentIntentService::class
-                        )->create(
-                            $setting,
-                            $session,
-                            $stateData
-                        );
-
+                try {
+                    if ((bool) $setting->card_sms_auto_approve_enabled) {
+                        $cardOrder = app(UserBotCardPaymentIntentService::class)->create($setting, $session, $stateData);
                         $stateData['card_sms_order_id'] = $cardOrder->id;
-
-                        $stateData['card_sms_payable_amount'] =
-                            (int) $cardOrder->card_sms_payable_amount;
-
-                        $stateData['card_sms_expires_at'] =
-                            optional(
-                                $cardOrder->card_sms_expires_at
-                            )->toIso8601String();
-                    } catch (\Throwable $e) {
-                        report($e);
-
-                        $bot->sendMessage(
-                            $chatId,
-                            "⚠️ در حال حاضر امکان ساخت مبلغ دقیق وجود ندارد. چند لحظه بعد دوباره تلاش کنید.",
-                            UserBotKeyboard::back()
-                        );
-
-                        return response()->json(['ok' => true]);
+                        $stateData['card_sms_payable_amount'] = (int) $cardOrder->card_sms_payable_amount;
+                        $stateData['card_sms_expires_at'] = $cardOrder->card_sms_expires_at?->toIso8601String();
+                    } elseif (($stateData['order_type']??null)==='store' || isset($stateData['requested_email']) || array_key_exists('offer_quote', $stateData)
+                        || \App\Services\WireGuardCapacity::plan((string) ($stateData['selected_plan']['plan_key'] ?? ''))) {
+                        $cardOrder = $this->createReservedCardOrder($setting, $session, $stateData);
+                        if ($cardOrder) {
+                            $stateData['card_offer_order_id'] = $cardOrder->id;
+                        }
                     }
+                } catch (UserBotOfferChanged) {
+                    $this->refreshOfferQuote($bot, $setting, $session, $chatId);
+                    return response()->json(['ok' => true]);
+                } catch (\DomainException $e) {
+                    $bot->sendMessage($chatId, '⚠️ '.e($e->getMessage()), UserBotKeyboard::back());
+                    return response()->json(['ok' => true]);
+                } catch (\Throwable $e) {
+                    report($e);
+                    $bot->sendMessage($chatId, '⚠️ ساخت درخواست پرداخت انجام نشد. چند لحظه بعد دوباره تلاش کنید.', UserBotKeyboard::back());
+                    return response()->json(['ok' => true]);
                 }
 
                 $session->update([
@@ -1506,12 +1634,7 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
-            $bot->sendMessage(
-                $chatId,
-                "💳 لطفاً روش پرداخت را انتخاب کنید:",
-                UserBotKeyboard::paymentMethods((bool) $setting->card_payment_enabled, (bool) $setting->crypto_payment_enabled)
-            );
-
+            $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId);
             return response()->json(['ok' => true]);
         }
 
@@ -1583,18 +1706,20 @@ class UserBotWebhookController extends Controller
                 $fileId = $bestPhoto['file_id'] ?? null;
                 $fileUniqueId = $bestPhoto['file_unique_id'] ?? null;
             } elseif (is_array($document)) {
+                if ($error = BotOrderMessages::receiptDocumentError($document)) {
+                    $bot->sendMessage($chatId, $error, UserBotKeyboard::back());
+                    return response()->json(['ok' => true]);
+                }
                 $fileId = $document['file_id'] ?? null;
                 $fileUniqueId = $document['file_unique_id'] ?? null;
             }
 
             if (!$fileId) {
-                $bot->sendMessage($chatId, "📎 لطفاً تصویر رسید پرداخت را ارسال کنید", UserBotKeyboard::back());
+                $bot->sendMessage($chatId, BotOrderMessages::receiptPrompt(!empty($session->state_data['card_sms_order_id'])), UserBotKeyboard::back());
                 return response()->json(['ok' => true]);
             }
 
-            $cardSmsOrderId = (int) (
-                $stateData['card_sms_order_id'] ?? 0
-            );
+            $cardSmsOrderId = (int) ($stateData['card_sms_order_id'] ?? $stateData['card_offer_order_id'] ?? 0);
 
             $orderPayload = [
                 'selected_plan' => $selected,
@@ -1604,7 +1729,7 @@ class UserBotWebhookController extends Controller
                     $stateData['payment_message_id'] ?? null,
             ];
 
-            $receiptResult = DB::transaction(function () use (
+            $registerReceipt = function () use (
                 $cardSmsOrderId,
                 $setting,
                 $session,
@@ -1617,6 +1742,7 @@ class UserBotWebhookController extends Controller
                 $amount
             ) {
                 if ($cardSmsOrderId > 0) {
+                    UserBotSetting::query()->whereKey($setting->id)->lockForUpdate()->firstOrFail();
                     $order = UserBotOrder::query()
                         ->where('id', $cardSmsOrderId)
                         ->where('setting_id', $setting->id)
@@ -1659,10 +1785,16 @@ class UserBotWebhookController extends Controller
                         ];
                     }
 
-                    if (
-                        $order->status
-                            !== 'card_waiting_payment'
-                    ) {
+                    $deadline = $order->offer_receipt_deadline ?? $order->card_sms_expires_at;
+                    if (($order->order_type==='store' || $order->offer_id || $order->offer_receipt_deadline || $order->requested_email) && $deadline && $deadline->lte(now())
+                        && in_array($order->status, ['card_waiting_payment', 'expired'], true)) {
+                        if ($order->status === 'card_waiting_payment' && ($order->order_type==='store' || $order->offer_receipt_deadline)) {
+                            $order->update(['status' => 'expired']);
+                        }
+                        return ['ok' => false, 'state' => 'receipt_expired', 'order' => $order];
+                    }
+
+                    if ($order->status !== 'card_waiting_payment') {
                         return [
                             'ok' => false,
                             'state' => 'not_approvable',
@@ -1717,7 +1849,13 @@ class UserBotWebhookController extends Controller
                     'state' => 'receipt_registered',
                     'order' => $order,
                 ];
-            });
+            };
+            try {
+                $receiptResult = DB::transaction($registerReceipt, 3);
+            } catch (\DomainException $error) {
+                $bot->sendMessage($chatId, '⚠️ '.e($error->getMessage()), UserBotKeyboard::back());
+                return response()->json(['ok' => true]);
+            }
 
             if (empty($receiptResult['ok'])) {
                 $resultState =
@@ -1729,12 +1867,17 @@ class UserBotWebhookController extends Controller
                         $session
                     );
                 }
+                if ($resultState === 'receipt_expired') {
+                    $session->update(['state' => null, 'state_data' => null]);
+                }
 
                 $resultMessage = match ($resultState) {
                     'payment_confirmed' =>
                         "✅ پرداخت شما قبلاً از طریق پیامک بانک تأیید شده است و نیازی به ارسال رسید نیست.",
                     'already_submitted' =>
                         "✅ رسید این سفارش قبلاً ثبت شده است و در حال بررسی است.",
+                    'receipt_expired' =>
+                        "⏰ مهلت ارسال رسید این سفارش به پایان رسیده است. لطفاً سفارش را دوباره ثبت کنید.",
                     default =>
                         "⚠️ این سفارش دیگر در وضعیت دریافت رسید نیست. لطفاً از منوی خرید دوباره شروع کنید.",
                 };
@@ -1743,9 +1886,7 @@ class UserBotWebhookController extends Controller
                     $chatId,
                     $resultMessage,
                     $session->is_logged_in
-                        ? UserBotKeyboard::user(
-                            $isVolumeAccount
-                        , app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
+                        ? UserBotKeyboard::forSession($session, $setting)
                         : UserBotKeyboard::guest(
                             (bool) $setting->active_users_only,
                             $isVolumePartner
@@ -1770,32 +1911,10 @@ class UserBotWebhookController extends Controller
             $bot->sendMessage(
                 $chatId,
                 "✅ رسید شما ثبت شد.\n\n🧾 شماره سفارش: <b>{$orderNo}</b>\n⏱ تایید رسید شما ممکن است تا ۳۰ دقیقه زمان ببرد.",
-                $session->is_logged_in ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])) : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
+                $session->is_logged_in ? UserBotKeyboard::forSession($session, $setting) : (new BotAccounts($setting,$session))->guestHome($isVolumePartner && !$isBothPartner)
             );
 
-            $orderTypeText = match ($orderType) {
-                'buy_traffic' => $this->isVolumePlanKey((string)($selected['plan_key'] ?? '')) ? 'خرید ترافیک' : 'خرید ترافیک اضافه',
-                'renew_account' => 'تمدید اکانت',
-                default => 'خرید اکانت',
-            };
-
-            $caption = "🧾 <b>رسید پرداخت جدید</b>\n\n"
-                . "🔢 شماره سفارش: <b>{$orderNo}</b>\n"
-                . "👤 کاربر تلگرام: <b>" . ($session->telegram_username ? '@' . e($session->telegram_username) : '-') . "</b>\n"
-                . "👤 نام کاربری اکانت: <code>" . e($this->formatUsername($session->account_email)) . "</code>\n"
-                . "📦 نوع سفارش: <b>{$orderTypeText}</b>\n"
-                . "🧩 طرح: <b>" . e(
-                    ($orderType === 'buy_traffic' || $this->isVolumePlanKey((string)($selected['plan_key'] ?? '')))
-                        ? (
-                            !empty($selected['group_name']) && $selected['group_name'] !== 'طرح پیشفرض'
-                                ? UserBotPlanGroups::displayName((string) $selected['group_name'])
-                                : $this->planFullTitle($selected)
-                        )
-                        : $this->planFullTitle($selected)
-                ) . "</b>\n"
-                . ($trafficGb ? "📊 ترافیک: <b>{$trafficGb} گیگ</b>\n" : "")
-                . "💰 مبلغ: <b>" . number_format($amount) . " تومان</b>\n"
-                . "🕒 زمان: <b>" . JalaliDateFormatter::forTelegram(now(), 'H:i d-m-Y') . "</b>";
+            $caption = app(UserBotOrderDeliveryService::class)->managerReceiptCaption($order, $session);
 
                 if ($setting->owner_telegram_chat_id) {
                     $sent = $bot->sendPhoto(
@@ -1821,6 +1940,9 @@ class UserBotWebhookController extends Controller
         }
 
         if ($text === '🛒 خرید اکانت') {
+            if ($multi && $setting->active_users_only && $session->is_logged_in && (new BotAccounts($setting, $session))->entries()->isEmpty()) {
+                $session->update(['is_logged_in' => false]);
+            }
             if ((bool) $setting->active_users_only && !$session->is_logged_in) {
                 $session->update(['state' => 'waiting_login_link']);
 
@@ -1833,8 +1955,9 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
+            if ($multi) $session->update(['account_email' => null, 'account_snapshot' => null, 'account_sub_link' => null]);
             $rawPlans = UserBotPlan::orderedForSetting((int) $setting->id)
-                ->filter(fn ($p) => $this->ownerCanSeeUserBotPlan($setting, (string) $p->plan_key))
+                ->filter(fn ($p) => UserBotPlan::availableTo($setting, (string) $p->plan_key))
                 ->reject(fn ($p) => $this->isTrafficPlanKey((string) $p->plan_key))
                 ->values();
 
@@ -1849,18 +1972,21 @@ class UserBotWebhookController extends Controller
                 $bot->sendMessage(
                     $chatId,
                     "⚠️ در حال حاضر هیچ طرح فعالی برای خرید وجود ندارد",
-                    $session->is_logged_in ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: [])) : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
+                    $session->is_logged_in ? UserBotKeyboard::forSession($session, $setting) : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
                 );
                 return response()->json(['ok' => true]);
             }
 
-            $serviceTypes=$plans->map(fn($p)=>$this->serviceOfBotPlan((string)$p->plan_key))->unique()->sortBy(fn ($type) => ['v2ray' => 0, 'wireguard' => 1, 'anyconnect' => 2][$type] ?? 3)->values();
-            if($serviceTypes->count()>1) {
-                $session->update(['state'=>'buy_select_service','state_data'=>['plans'=>$plans->map(fn($p)=>[
-                    'id'=>$p->id,'plan_key'=>$p->plan_key,'group_name'=>$this->groupNameOf($p),'title'=>$p->title,
-                    'price'=>(int)$p->price,'description'=>$p->description,'service_type'=>$this->serviceOfBotPlan((string)$p->plan_key)])->values()->all()]]);
-                $bot->sendMessage($chatId,'سرویس مورد نظر را انتخاب کنید:',['keyboard'=>$serviceTypes->map(fn($type)=>[['text'=>\App\Services\SubscriptionServiceType::BOT_LABELS[$type]]])->push([['text'=>'⬅️ بازگشت']])->all(),'resize_keyboard'=>true]);
-                return response()->json(['ok'=>true]);
+            $options = BotAccountMessages::serviceOptions($plans->map(fn ($p) => $this->serviceOfBotPlan((string)$p->plan_key))->all());
+            if (count($options) > 1) {
+                $session->update(['state' => 'buy_select_service', 'state_data' => ['plans' => $plans->map(fn ($p) => [
+                    'id' => $p->id, 'plan_key' => $p->plan_key, 'group_name' => $this->groupNameOf($p), 'title' => $p->title,
+                    'price' => (int) $p->price, 'description' => $p->description, 'service_type' => $this->serviceOfBotPlan((string) $p->plan_key),
+                ])->values()->all()]]);
+                $rows = array_values(array_map(fn ($label) => [['text' => $label]], $options));
+                $rows[] = [['text' => '⬅️ بازگشت']];
+                $bot->sendMessage($chatId, 'سرویس مورد نظر را انتخاب کنید:', ['keyboard' => $rows, 'resize_keyboard' => true]);
+                return response()->json(['ok' => true]);
             }
 
             $session->update([
@@ -1879,72 +2005,15 @@ class UserBotWebhookController extends Controller
 
             $bot->sendMessage(
                 $chatId,
-                "🛒 لطفاً طرح مورد نظر را انتخاب کنید:",
+                "طرح مورد نظر را انتخاب کنید:",
                 $this->planGroupKeyboard($session)
             );
 
             return response()->json(['ok' => true]);
         }
 
-        if ($text === '📘 راهنمای اتصال') {
-            if ((bool) $setting->active_users_only && !$session->is_logged_in) {
-                $session->update(['state' => 'waiting_login_link']);
-
-                $bot->sendMessage(
-                    $chatId,
-                    "🔐 برای مشاهده راهنمای اتصال، ابتدا باید وارد شوید.\n\nلینک اکانت خود را ارسال کنید",
-                    UserBotKeyboard::back()
-                );
-
-                return response()->json(['ok' => true]);
-            }
-
-            $session->update([
-                'state' => 'help_select_platform',
-                'state_data' => null,
-            ]);
-
-            $bot->sendMessage(
-                $chatId,
-                "📘 لطفاً سیستم‌عامل خود را انتخاب کنید:",
-                UserBotKeyboard::helpPlatforms()
-            );
-
-            return response()->json(['ok' => true]);
-        }
-
-        if ($session->state === 'help_select_platform') {
-            $helpText = match ($text) {
-                '📱 iOS' => $setting->help_ios,
-                '🤖 Android' => $setting->help_android,
-                '🖥 Windows' => $setting->help_windows,
-                default => null,
-            };
-
-            if (!$helpText) {
-                $bot->sendMessage(
-                    $chatId,
-                    "⚠️ گزینه انتخاب‌شده معتبر نیست",
-                    UserBotKeyboard::helpPlatforms()
-                );
-
-                return response()->json(['ok' => true]);
-            }
-
-            $session->update([
-                'state' => null,
-                'state_data' => null,
-            ]);
-
-            $this->sendLongHelpMessage(
-                $bot,
-                $chatId,
-                (string) $helpText,
-                $session->is_logged_in
-                    ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
-                    : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
-            );
-
+        if ($text === '📘 راهنمای اتصال' || in_array($session->state, ['help_select_service', 'help_select_platform'], true)) {
+            $this->handleConnectionHelp($bot, $setting, $session, $text);
             return response()->json(['ok' => true]);
         }
 
@@ -1967,70 +2036,76 @@ class UserBotWebhookController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    private function ownerCanSeeUserBotPlan(UserBotSetting $setting, string $planKey): bool
-    {
-        if (!\App\Services\SubscriptionServiceType::botPlanReady($planKey)) return false;
-        $groupId = $this->extractTariffGroupIdFromUserBotPlanKey($planKey);
-
-        if (!$groupId) {
-            return true;
+    private function handleConnectionHelp(
+        UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string $text,
+    ): void {
+        $chatId = $session->telegram_chat_id;
+        if ($setting->active_users_only && !$session->is_logged_in) {
+            $session->update(['state' => 'waiting_login_link', 'state_data' => null]);
+            $bot->sendMessage(
+                $chatId,
+                "🔐 برای مشاهده راهنمای اتصال، ابتدا باید وارد شوید.\n\nلینک اکانت خود را ارسال کنید",
+                UserBotKeyboard::back(),
+            );
+            return;
         }
 
-        $normalizedKey = $this->normalizeUserBotPlanKey($planKey);
-
-        $planIsActive = DB::table("panel_plan as p")
-            ->join("panel_tariff_groups as g", "g.id", "=", "p.tariff_group_id")
-            ->where("p.tariff_group_id", (int) $groupId)
-            ->where("p.plan_key", $normalizedKey)
-            ->where("p.enable", 1)
-            ->where("g.enable", 1)
-            ->when($normalizedKey !== 'gig', fn ($query) => $query->whereNotNull('p.v2_plan_id'))
-            ->exists();
-
-        if (!$planIsActive) {
-            return false;
+        $services = app(UserBotConnectionGuides::class)->forBot($setting);
+        if (!$services) {
+            $session->update(['state' => null, 'state_data' => null]);
+            $this->sendHome($bot, $setting, $session, 'در حال حاضر راهنمای اتصالی برای سرویس‌های این ربات در دسترس نیست.');
+            return;
         }
 
-        $owner = DB::table("panel_users")
-            ->where("id", (int) $setting->owner_id)
-            ->first();
-
-        if (!$owner) {
-            return false;
+        if ($text === '📘 راهنمای اتصال') {
+            $this->showHelpServices($bot, $session, $services);
+            return;
         }
 
-        return app(PartnerTariffAccessService::class)->canSeeTariffGroup($owner, (int) $groupId);
+        if ($session->state === 'help_select_service') {
+            foreach ($services as $key => $entry) {
+                if ($entry['label'] !== $text) continue;
+                $session->update(['state' => 'help_select_platform', 'state_data' => ['guide_service' => $key]]);
+                $bot->sendMessage($chatId, '📘 لطفاً دستگاه خود را انتخاب کنید:', UserBotKeyboard::helpPlatforms($entry['guides']));
+                return;
+            }
+            $this->showHelpServices($bot, $session, $services);
+            return;
+        }
+
+        $service = $session->state_data['guide_service'] ?? '';
+        $guides = $services[$service]['guides'] ?? [];
+        if (!$guides) {
+            $this->showHelpServices($bot, $session, $services);
+            return;
+        }
+
+        $platform = UserBotKeyboard::helpPlatform($text);
+        if (!isset($guides[$platform])) {
+            $bot->sendMessage($chatId, '⚠️ لطفاً دستگاه را از فهرست انتخاب کنید.', UserBotKeyboard::helpPlatforms($guides));
+            return;
+        }
+
+        $session->update(['state' => null, 'state_data' => null]);
+        $keyboard = $session->is_logged_in
+            ? UserBotKeyboard::forSession($session, $setting)
+            : UserBotKeyboard::guest((bool) $setting->active_users_only, $this->isVolumePartner($setting) && !$this->isBothPartner($setting));
+        $this->sendLongHelpMessage($bot, $chatId, $guides[$platform], $keyboard);
     }
 
-    private function extractTariffGroupIdFromUserBotPlanKey(string $planKey): ?int
+    private function showHelpServices(UserBotTelegram $bot, UserBotSession $session, array $services): void
     {
-        $key = strtolower(trim($planKey));
-
-        if (preg_match('/^(\d+)_/', $key, $m)) {
-            return (int) $m[1];
-        }
-
-        return null;
+        $session->update(['state' => 'help_select_service', 'state_data' => null]);
+        $bot->sendMessage($session->telegram_chat_id, '📘 لطفاً سرویس خود را انتخاب کنید:', UserBotKeyboard::helpServices($services));
     }
 
     private function serviceOfBotPlan(string $key): string {
-        $groupId=$this->extractTariffGroupIdFromUserBotPlanKey($key);
+        $groupId=UserBotPlan::groupId($key);
         $q=DB::table('panel_plan as pp')->join('v2_plan as p','p.id','=','pp.v2_plan_id')
-            ->where('pp.plan_key',$this->normalizeUserBotPlanKey($key));
+            ->where('pp.plan_key',UserBotPlan::normalizedKey($key));
         if($groupId) $q->where('pp.tariff_group_id',$groupId);
         else $q->join('panel_tariff_groups as g','g.id','=','pp.tariff_group_id')->where('g.is_default',1)->where('g.group_type','time');
         return $q->value('p.service_type')??'v2ray';
-    }
-
-    private function normalizeUserBotPlanKey(string $planKey): string
-    {
-        $key = strtolower(trim($planKey));
-
-        if (preg_match('/^\d+_(volume_gig|traffic_gig|test|1m|3m|6m|12m|gig)$/', $key, $m)) {
-            return $m[1] === 'traffic_gig' ? 'gig' : $m[1];
-        }
-
-        return $key;
     }
 
     private function isTrafficPlanKey(string $key): bool
@@ -2049,24 +2124,40 @@ class UserBotWebhookController extends Controller
     private function selectedPlanReady(UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string|int $chatId): bool
     {
         $key = (string) ($session->state_data['selected_plan']['plan_key'] ?? '');
+        if (($session->state_data['order_type'] ?? '') === 'store') {
+            if (\App\Services\Store\Store::quote($setting,$session->state_data)) return true;
+            $bot->sendMessage($chatId,'⚠️ قیمت یا موجودی محصول تغییر کرده است. دوباره انتخاب کنید.',UserBotKeyboard::back());
+            return false;
+        }
         if (($session->state_data['order_type'] ?? '') === 'buy_traffic') {
             $account = DB::table('v2_user')->where('email', $session->account_email)->first();
             $plan = $account ? DB::table('v2_plan')->find($account->plan_id) : null;
             if ($plan && \App\Services\SubscriptionServiceType::available($plan)) return true;
-        } elseif ($key !== '' && $this->ownerCanSeeUserBotPlan($setting, $key)) {
+        } elseif ($key !== '' && UserBotPlan::availableTo($setting, $key)) {
             return true;
         }
-        $bot->sendMessage($chatId, '⚠️ طرح انتخاب‌شده در حال حاضر آماده فروش نیست؛ دوباره از منوی خرید یا تمدید انتخاب کنید.', UserBotKeyboard::back());
+        $bot->sendMessage($chatId, '⚠️ سرویس انتخاب‌شده در حال حاضر آماده فروش نیست.\n\nلطفاً طرح یا سرویس دیگری انتخاب کنید.', UserBotKeyboard::back());
         return false;
     }
 
     private function planGroupKeyboard(UserBotSession $session): array
     {
         $data = $session->state_data ?: [];
-        $data['group_options'] = UserBotPlanGroups::options(
-            $data['plans'] ?? [],
-            showSingleDuration: in_array($session->state, ['buy_select_group', 'renew_select_group'], true)
-        );
+        $showAccountDetails = in_array($session->state, ['buy_select_group', 'renew_select_group'], true);
+        if ($showAccountDetails) {
+            $processor = app(UserBotOrderProcessor::class);
+            $plans = $data['plans'] ?? [];
+            $bindings = array_map(fn ($plan) => $processor->parsePlanKey((string) $plan['plan_key']), $plans);
+            $limits = app(TariffConnectionPolicy::class)->limitsForGroups(array_unique(array_column($bindings, 0)));
+            foreach ($bindings as $index => [$group, $key]) {
+                $key = $key === '1m_noexp' ? '1m' : $key;
+                if (array_key_exists($key, $limits[$group] ?? [])) {
+                    $plans[$index]['connection_limit'] = $limits[$group][$key];
+                }
+            }
+            $data['plans'] = $plans;
+        }
+        $data['group_options'] = UserBotPlanGroups::options($data['plans'] ?? [], showSingleDuration: $showAccountDetails);
         $session->update(['state_data' => $data]);
         return UserBotKeyboard::planGroups(array_keys($data['group_options']));
     }
@@ -2208,7 +2299,7 @@ class UserBotWebhookController extends Controller
             $bot->sendMessage(
                 $chatId,
                 '⚠️ طرح اکانت با تعرفه انتخاب‌شده مطابقت ندارد؛ خرید ترافیک را دوباره شروع کنید',
-                UserBotKeyboard::user($this->isSnapshotVolumeAccount($snapshot), app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
+                UserBotKeyboard::forSession($session, $setting)
             );
             return true;
         }
@@ -2231,7 +2322,7 @@ class UserBotWebhookController extends Controller
             "⛔️ اکانت شما منقضی شده است.\n\n"
             . "امکان خرید ترافیک اضافه برای اکانت منقضی‌شده وجود ندارد.\n"
             . "برای فعال‌سازی مجدد اکانت، از گزینه «🔄 تمدید اکانت» استفاده کنید.",
-            UserBotKeyboard::user(false, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
+            UserBotKeyboard::forSession($session, $setting)
         );
 
         return true;
@@ -2305,29 +2396,7 @@ class UserBotWebhookController extends Controller
 
             $orderNo = $this->orderNumber($order);
 
-            $orderTypeText = match ($order->order_type) {
-                'buy_traffic' => $this->isVolumePlanKey((string)($selected['plan_key'] ?? '')) ? 'خرید ترافیک' : 'خرید ترافیک اضافه',
-                'renew_account' => 'تمدید اکانت',
-                default => 'خرید اکانت',
-            };
-
-            $caption = "🧾 <b>رسید پرداخت بررسی‌ نشده</b>\n\n"
-                . "🔢 شماره سفارش: <b>{$orderNo}</b>\n"
-                . "👤 کاربر تلگرام: <b>" . (($session && $session->telegram_username) ? '@' . e($session->telegram_username) : '-') . "</b>\n"
-                . "👤 نام کاربری اکانت: <code>" . e($this->formatUsername($order->account_email ?? ($session->account_email ?? null))) . "</code>\n"
-                . "📦 نوع سفارش: <b>{$orderTypeText}</b>\n"
-                . "🧩 طرح: <b>" . e(
-                    ($order->order_type === 'buy_traffic' || $this->isVolumePlanKey((string)($selected['plan_key'] ?? '')))
-                        ? (
-                            !empty($selected['group_name']) && $selected['group_name'] !== 'طرح پیشفرض'
-                                ? UserBotPlanGroups::displayName((string) $selected['group_name'])
-                                : $this->planFullTitle(is_array($selected) ? $selected : [])
-                        )
-                        : $this->planFullTitle(is_array($selected) ? $selected : [])
-                ) . "</b>\n"
-                . ($order->traffic_gb ? "📊 ترافیک: <b>{$order->traffic_gb} گیگ</b>\n" : "")
-                . "💰 مبلغ: <b>" . number_format((int)$order->amount) . " تومان</b>\n"
-                . "🕒 زمان ثبت: <b>" . JalaliDateFormatter::forTelegram($order->created_at, 'H:i d-m-Y', '-') . "</b>";
+            $caption = app(UserBotOrderDeliveryService::class)->managerReceiptCaption($order, $session, 'رسید پرداخت بررسی‌ نشده');
 
             if ($order->receipt_file_id) {
                 $bot->sendPhoto(
@@ -2352,22 +2421,18 @@ class UserBotWebhookController extends Controller
         $stateData = $session->state_data ?: [];
 
         $orderId = (int) (
-            $stateData['card_sms_order_id'] ?? 0
+            $stateData['card_sms_order_id'] ?? $stateData['card_offer_order_id'] ?? 0
         );
 
         if ($orderId <= 0) {
             return;
         }
 
-        UserBotOrder::query()
-            ->where('id', $orderId)
-            ->where('setting_id', $session->setting_id)
-            ->where('session_id', $session->id)
-            ->where('status', 'card_waiting_payment')
-            ->update([
-                'status' => 'expired',
-                'card_sms_match_key' => null,
-            ]);
+        DB::transaction(function () use ($orderId, $session) {
+            $order = UserBotOrder::where('setting_id',$session->setting_id)->where('session_id',$session->id)
+                ->where('status','card_waiting_payment')->lockForUpdate()->find($orderId);
+            $order?->update(['status'=>'expired','card_sms_match_key'=>null]);
+        },3);
     }
 
     private function deletePendingPaymentMessage(UserBotTelegram $bot, UserBotSession $session): void
@@ -2479,8 +2544,9 @@ class UserBotWebhookController extends Controller
         return $chunks;
     }
 
-    private function shouldBlockForChannelJoin(UserBotSetting $setting, UserBotSession $session): bool
+    private function shouldBlockForChannelJoin(UserBotSetting $setting, UserBotSession $session, &$unknown): bool
     {
+        $unknown=false;
         if (!$setting->force_channel_join_enabled) {
             return false;
         }
@@ -2496,23 +2562,28 @@ class UserBotWebhookController extends Controller
             return false;
         }
 
-        return !$this->isUserJoinedChannel($setting, $session);
+        $joined=$this->isUserJoinedChannel($setting,$session);
+        $unknown=$joined===null;
+        return !$joined;
     }
 
-    private function isUserJoinedChannel(UserBotSetting $setting, UserBotSession $session): bool
+    private function channelUnavailable(UserBotTelegram $bot,UserBotSetting $setting,UserBotSession $session): void
     {
-        try {
-            $res = Http::timeout(15)->post("https://api.telegram.org/bot{$setting->bot_token}/getChatMember", [
-                'chat_id' => $setting->force_channel_join_chat,
-                'user_id' => $session->telegram_user_id ?: $session->telegram_chat_id,
-            ])->json();
-
-            $status = data_get($res, 'result.status');
-
-            return in_array($status, ['creator', 'administrator', 'member'], true);
-        } catch (\Throwable $e) {
-            return false;
+        $bot->sendMessage($session->telegram_chat_id,'⚠️ در حال حاضر امکان بررسی عضویت در کانال وجود ندارد. لطفاً کمی بعد دوباره تلاش کنید.',
+            ['inline_keyboard'=>[[['text'=>'🔄 بررسی مجدد عضویت','callback_data'=>'channel_retry']]]]);
+        if ($setting->owner_telegram_chat_id && Cache::add('growth:channel-warning:'.$setting->id,1,1800)) {
+            try {
+                $bot->sendMessage($setting->owner_telegram_chat_id,'⚠️ بررسی عضویت کاربران در کانال امکان‌پذیر نیست. لطفاً تنظیمات کانال و دسترسی مدیریت ربات را بررسی کنید.');
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('growth.channel_warning',['setting'=>$setting->id]);
+            }
         }
+    }
+
+    private function isUserJoinedChannel(UserBotSetting $setting, UserBotSession $session): ?bool
+    {
+        return \App\Services\Growth\ReferralRewards::membership($setting, $setting->force_channel_join_chat,
+            (int) ($session->telegram_user_id ?: $session->telegram_chat_id));
     }
 
     private function sendForceChannelJoinMessage(UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session): void
@@ -2524,14 +2595,10 @@ class UserBotWebhookController extends Controller
         );
     }
 
-    private function sendHome(UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session): void
+    private function sendHome(UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, ?string $message = null): void
     {
         $isVolumePartner = $this->isVolumePartner($setting);
         $isBothPartner = $this->isBothPartner($setting);
-
-        $isVolumeAccount = $session->is_logged_in
-            ? $this->isLoggedInVolumeAccount($session)
-            : ($isVolumePartner && !$isBothPartner);
 
         if (
             (string) $session->telegram_chat_id === (string) $setting->owner_telegram_chat_id
@@ -2546,15 +2613,19 @@ class UserBotWebhookController extends Controller
             return;
         }
 
+        $accounts = new BotAccounts($setting, $session);
+        if (Schema::hasTable('user_bot_accounts') && !$session->is_logged_in && $accounts->links()->exists()) {
+            $session->update(['is_logged_in' => true]);
+        }
         $keyboard = $session->is_logged_in
-            ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
-            : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner);
+            ? UserBotKeyboard::forSession($session, $setting)
+            : $accounts->guestHome($isVolumePartner && !$isBothPartner);
 
         $text = $session->is_logged_in
             ? "✅ برای استفاده از ربات یکی از گزینه‌های زیر را انتخاب کنید"
             : "👋 خوش آمدید\nبرای استفاده از ربات، یکی از گزینه‌های زیر را انتخاب کنید";
 
-        $bot->sendMessage($session->telegram_chat_id, $text, $keyboard);
+        $bot->sendMessage($session->telegram_chat_id, $message ?? $text, $keyboard);
     }
 
     private function generateOrderCode(): string
@@ -2589,24 +2660,113 @@ class UserBotWebhookController extends Controller
         return max(0, (int) $text);
     }
 
+    private function askUsername(UserBotTelegram $bot, string|int $chatId, string $text = BotUsername::ASK): void
+    {
+        $bot->sendMessage($chatId, $text, UserBotKeyboard::reply([[BotUsername::AUTO], [BotAccounts::BACK]]));
+    }
+
+    private function requestedName(?string $email): string
+    {
+        return '👤 نام کاربری: '.($email ? '<code>'.e($this->formatUsername($email)).'</code>' : 'خودکار');
+    }
+
     private function startAccountPurchasePayment(
-        UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string|int $chatId, array $selected
+        UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string|int $chatId, array $selected, ?int $gb = null
     ): void {
+        $data = ['order_type' => 'buy_account', 'selected_plan' => $selected,
+            'amount' => (int) $selected['price'] * ($gb ?? 1), 'traffic_gb' => $gb];
+
+        if (Schema::hasTable('user_bot_accounts')) {
+            $data['previous_state'] = $session->state;
+            $data['previous_data'] = $session->state_data;
+            $session->update(['state' => 'buy_username', 'state_data' => $data]);
+            $this->askUsername($bot, $chatId);
+            return;
+        }
+
         $session->update([
             'state' => 'buy_select_payment_method',
-            'state_data' => [
-                'order_type' => 'buy_account',
-                'selected_plan' => $selected,
-                'amount' => (int) $selected['price'],
-                'traffic_gb' => null,
-            ],
+            'state_data' => $this->withOfferQuote($setting, $session, $data),
         ]);
-
         $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId);
     }
 
-    private function sendPaymentMethodSelection(UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string|int $chatId): void
+    private function withOfferQuote(UserBotSetting $setting, UserBotSession $session, array $data, ?string $code = null): array
     {
+        $quote = app(UserBotOffers::class)->quote($setting, $session, $data['selected_plan']['plan_key'],
+            (int) ($data['traffic_gb'] ?? 1), $code);
+        $data['amount'] = $quote['amount'] ?? ((int) $data['selected_plan']['price'] * (int) ($data['traffic_gb'] ?? 1));
+        if ($quote !== null || array_key_exists('offer_quote', $data)) {
+            $data['offer_quote'] = $quote;
+        }
+        $data['offer_code'] = !empty($quote['uses_code']) ? $code : null;
+        return $data;
+    }
+
+    private function refreshOfferQuote(UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string|int $chatId): void
+    {
+        $previous = $session->state_data ?? [];
+        $data = $this->withOfferQuote($setting, $session, $previous, $previous['offer_code'] ?? null);
+        $notice = match (true) {
+            !empty($previous['offer_quote']['id']) && empty($data['offer_quote']['id']) => '⚠️ این جشنواره دیگر قابل استفاده نیست.',
+            (int) ($previous['amount'] ?? 0) !== (int) $data['amount'] => '⚠️ مبلغ پرداخت به‌روز شد.',
+            default => '',
+        };
+        $session->update(['state' => 'buy_select_payment_method', 'state_data' => $data]);
+        $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId, $notice);
+    }
+
+    private function createReservedCardOrder(UserBotSetting $setting, UserBotSession $session, array $data): ?UserBotOrder
+    {
+        return DB::transaction(function () use ($setting, $session, $data) {
+            UserBotSetting::query()->whereKey($setting->id)->lockForUpdate()->firstOrFail();
+            $existing = UserBotOrder::query()->where('setting_id', $setting->id)->where('session_id', $session->id)
+                ->where('status', 'card_waiting_payment')->where('offer_receipt_deadline', '>', now())
+                ->where('order_type', $data['order_type'])->where('account_email', in_array($data['order_type'],['buy_account','store'],true) ? null : $session->account_email)
+                ->latest('id')->first();
+            if ($existing && (string) $existing->requested_email === strtolower($data['requested_email'] ?? '')
+                && $existing->offer_id === ($data['offer_quote']['id'] ?? null)
+                && $existing->plan_key === $data['selected_plan']['plan_key']
+                && $existing->amount === (int) $data['amount'] && $existing->traffic_gb === $data['traffic_gb']) {
+                return $existing;
+            }
+            $offer = app(UserBotOffers::class)->confirm($setting, $session, $data, [
+                'selected_plan' => $data['selected_plan'],
+                'telegram_chat_id' => $session->telegram_chat_id,
+                'telegram_username' => $session->telegram_username,
+            ]);
+            if ($data['order_type'] !== 'store' && empty($offer['offer_id']) && empty($data['requested_email'])
+                && !\App\Services\WireGuardCapacity::plan((string) $data['selected_plan']['plan_key'])) {
+                return null;
+            }
+            return UserBotOrder::create($offer + [
+                'setting_id' => $setting->id,
+                'session_id' => $session->id,
+                'order_type' => $data['order_type'],
+                'order_code' => $this->generateOrderCode(),
+                'plan_key' => $data['selected_plan']['plan_key'],
+                ...isset($data['requested_email']) ? ['requested_email' => $data['requested_email']] : [],
+                'account_email' => $data['order_type']==='store' ? null : $session->account_email,
+                'traffic_gb' => $data['traffic_gb'],
+                'amount' => $data['amount'],
+                'payment_method' => 'card',
+                'status' => 'card_waiting_payment',
+                'offer_receipt_deadline' => now()->addMinutes(30),
+            ]);
+        }, 3);
+    }
+
+    private function sendPaymentMethodSelection(
+        UserBotTelegram $bot, UserBotSetting $setting, UserBotSession $session, string|int $chatId, string $notice = ''
+    ): void {
+        $data = $session->state_data ?? [];
+        $quote = $data['offer_quote'] ?? null;
+        if (array_key_exists('offer_quote', $data) && $quote === null) {
+            $session->update(['state' => null, 'state_data' => null]);
+            $action = $data['order_type'] === 'renew_account' ? 'تمدید' : 'خرید';
+            $bot->sendMessage($chatId, "⚠️ این تعرفه دیگر برای {$action} فعال نیست.", UserBotKeyboard::back());
+            return;
+        }
         if (!$this->selectedPlanReady($bot, $setting, $session, $chatId)) return;
         $cardEnabled = (bool) $setting->card_payment_enabled;
         $cryptoEnabled = (bool) $setting->crypto_payment_enabled
@@ -2617,46 +2777,76 @@ class UserBotWebhookController extends Controller
             return;
         }
 
+        if (!empty($quote['has_code']) && empty($data['offer_step_done']) && empty($data['offer_code'])
+            && in_array($data['order_type']??'', ['buy_account','renew_account'], true)) {
+            $session->update(['state'=>'buy_waiting_offer_code']);
+            $bot->sendMessage($chatId, ($notice ? $notice."\n\n" : '').'🏷 لطفاً کد تخفیف را وارد کنید', UserBotKeyboard::offerCode());
+            return;
+        }
+        $message = $notice ? $notice."\n\n" : '';
+        if (($data['order_type'] ?? '') === 'store') {
+            $message .= $this->buildUserBotOrderSummaryText($session,'store',$data['selected_plan'],null,(int)$data['amount'],'💰 مبلغ قابل پرداخت')."\n\n";
+        } elseif (array_key_exists('requested_email', $data)) {
+            $message .= $this->requestedName($data['requested_email'])."\n\n";
+        } elseif (($data['order_type'] ?? '') !== 'buy_account' && $session->account_email && !empty($session->account_snapshot)) {
+            $message .= BotAccountMessages::userRow((object) $session->account_snapshot)."\n\n";
+        }
+        if (!empty($quote['id'])) {
+            $title = preg_match('/^جشنواره(?:\s|ٔ|‌|$)/u', $quote['title']) ? $quote['title'] : 'جشنوارهٔ '.$quote['title'];
+            $message .= '🏷 <b>'.e($title)."</b>\n"
+                .'قیمت عادی: '.BotAccountMessages::money($quote['base'])."\n"
+                .'قیمت جشنواره: <b>'.BotAccountMessages::money($quote['amount'])."</b>\n\n";
+        } elseif ($quote) {
+            $message .= 'مبلغ قابل پرداخت: <b>'.BotAccountMessages::money($quote['amount'])."</b>\n\n";
+        }
+
         $bot->sendMessage(
             $chatId,
-            "💳 لطفاً روش پرداخت را انتخاب کنید:",
+            $message.'💳 لطفاً روش پرداخت را انتخاب کنید'.(($data['order_type'] ?? '') === 'store' ? '' : '.'),
             UserBotKeyboard::paymentMethods($cardEnabled, $cryptoEnabled)
         );
     }
 
-    private function buildUserBotOrderSummaryText(UserBotSession $session, string $orderType, array $selected, ?int $trafficGb, int $amount, string $amountLabel): string
+    private function buildUserBotOrderSummaryText(UserBotSession $session, string $orderType, array $selected, ?int $trafficGb, int $amount, ?string $amountLabel, ?UserBotOrder $order = null): string
     {
+        if ($orderType==='store') {
+            return BotAccountMessages::lines([
+                "🛍 <b>خرید محصول</b>\n",
+                '📦 محصول: <b>'.e($selected['title']).'</b>',
+                ($selected['kind']??'')==='support' ? '💬 تحویل از طریق پشتیبانی' : '',
+                !empty($selected['description']) ? '📝 '.e($selected['description']) : '',
+                $amountLabel ? "\n{$amountLabel}: <b>".BotAccountMessages::money($amount).'</b>' : '',
+            ]);
+        }
         $isVolumeTraffic = $orderType === 'buy_traffic'
             && $this->isVolumePlanKey((string) ($selected['plan_key'] ?? ''));
 
         $title = match ($orderType) {
             'renew_account' => '🔄 <b>تمدید اکانت</b>',
-            'buy_traffic' => $isVolumeTraffic ? '➕ <b>خرید ترافیک</b>' : '➕ <b>خرید ترافیک اضافه</b>',
+            'buy_traffic' => '➕ <b>خرید ترافیک اضافه</b>',
             default => '🛒 <b>خرید اکانت</b>',
         };
-
-        $text = $title . "\n\n";
-
-        if ($orderType !== 'buy_account' && $session->account_email) {
-            $text .= "👤 نام کاربری: <code>" . $this->formatUsername($session->account_email) . "</code>\n";
-        }
-
-        $text .= "🧩 طرح: <b>" . e($this->planFullTitle($selected)) . "</b>\n";
-
-        if ($trafficGb) {
-            $text .= "📊 ترافیک: <b>{$trafficGb} گیگ</b>\n";
-        }
-
-        if (!empty($selected['description'])) {
-            $text .= "📝 {$selected['description']}\n";
-        }
+        $email = $order ? $order->account_email : $session->account_email;
+        $account = $orderType !== 'buy_account' && $email ? DB::table('v2_user')->where('email', $email)->first() : null;
+        $selection = BotOrderMessages::selection((string) ($selected['plan_key'] ?? ''), $account);
+        $service = $orderType === 'buy_traffic' && $account ? BotAccountMessages::service($account) : $selection['service'];
+        $text = BotAccountMessages::lines([
+            $title."\n", BotAccountMessages::serviceRow($service),
+            $orderType === 'buy_account' ? $this->requestedName($order ? $order->requested_email : ($session->state_data['requested_email'] ?? null))
+                : ($account ? BotAccountMessages::userRow($account) : ''),
+            BotAccountMessages::planRow('🧩 طرح', $orderType === 'buy_traffic' && $account
+                ? ((string) ($account->account_plan_name ?? '') ?: $this->planFullTitle($selected))
+                : $this->planFullTitle($selected)),
+            $orderType !== 'buy_traffic' && $selection['limit'] !== '' ? '🔒 محدودیت اتصال: <b>'.$selection['limit'].'</b>' : '',
+            $trafficGb && $orderType === 'buy_traffic' ? '📊 ترافیک اضافه: <b>'.BotAccountMessages::display((string) $trafficGb).' گیگابایت</b>' : '',
+            !empty($selected['description']) ? '📝 '.e($selected['description']) : '',
+        ])."\n";
 
         if ($orderType === 'renew_account' || $isVolumeTraffic) {
-            $account = DB::table('v2_user')->where('email', $session->account_email)->first();
             if ($account) {
                 $policy = app(\App\Services\SubscriptionReservationService::class);
                 $mode = (int) \App\Services\RuntimeSetting::get('renew_order_event_id', 2);
-                $notice = $policy->ended($account)
+                $notice = $policy->smartDnsRenewalNotice($account) ?? ($policy->ended($account)
                     ? 'طرح جدید همان لحظه با ترافیک مصرفی صفر و اعتبار جدید فعال می‌شود.'
                     : (!$policy->periodic($account)
                         ? 'طرح جدید رزرو می‌شود و پس از پایان ترافیک یا اعتبار طرح فعلی فعال خواهد شد. اعتبار از زمان فعال‌سازی محاسبه می‌شود.'
@@ -2665,14 +2855,16 @@ class UserBotWebhookController extends Controller
                             3 => 'طرح جدید رزرو می‌شود و ترافیک مصرفی فعلی همان لحظه بازنشانی می‌شود. طرح رزرو پس از پایان کل اعتبار طرح فعلی فعال خواهد شد.',
                             1 => 'تمدید همان لحظه اعمال و ترافیک مصرفی فعلی بازنشانی می‌شود.',
                             default => 'تمدید همان لحظه اعمال می‌شود و ترافیک مصرفی فعلی حفظ خواهد شد. اگر مصرف قبلی از سقف طرح جدید بیشتر باشد، اکانت به‌دلیل پایان ترافیک قابل استفاده نخواهد بود.',
-                        });
+                        }));
                 $text .= "\n⚠️ ".$notice."\n";
             }
         } elseif ($orderType === 'buy_traffic') {
             $text .= "\n⚠️ ترافیک اضافه تابع زمان بازنشانی طرح فعلی است و باعث تمدید اعتبار اکانت نمی‌شود.\n";
         }
 
-        $text .= "\n{$amountLabel}: <b>" . number_format($amount) . " تومان</b>";
+        if ($amountLabel !== null) {
+            $text .= "\n{$amountLabel}: <b>".BotAccountMessages::money($amount).'</b>';
+        }
 
         return $text;
     }
@@ -2702,16 +2894,6 @@ class UserBotWebhookController extends Controller
             ] ?? 0
         );
 
-        /*
-         * وقتی تأیید پیامکی فعال است، مبلغ بالای پیام
-         * مبلغ اصلی سفارش است؛ مبلغ دقیق پرداخت جداگانه
-         * و به ریال نمایش داده می‌شود.
-         */
-        $amountLabel =
-            $cardSmsPayableAmount > 0
-                ? '💰 مبلغ اصلی سفارش'
-                : '💰 مبلغ قابل پرداخت';
-
         $text = $this
             ->buildUserBotOrderSummaryText(
                 $session,
@@ -2723,41 +2905,31 @@ class UserBotWebhookController extends Controller
                     ? (int) $trafficGb
                     : null,
                 $amount,
-                $amountLabel
+                $cardSmsPayableAmount > 0 ? null : '💰 مبلغ قابل پرداخت'
             );
 
         if ($cardSmsPayableAmount > 0) {
-            /*
-             * مبلغ در دیتابیس به تومان است؛
-             * برای کپی در برنامه بانکی به ریال
-             * و بدون جداکننده نمایش داده می‌شود.
-             */
-            $cardSmsPayableRials =
-                $cardSmsPayableAmount * 10;
-
-            $text .=
-                "\n\n━━━━━━━━━━━━━━━\n\n"
-                . "⚡ <b>تأیید آنی پرداخت</b>\n\n"
-                . "💵 مبلغ دقیق قابل پرداخت: <b><code>"
-                . $cardSmsPayableRials
-                . "</code> ریال</b>\n\n"
-                . "📌 برای کپی مبلغ دقیق، فقط روی عدد بزنید.\n";           
+            $text = rtrim($text)."\n\n━━━━━━━━━━━━━━━\n\n".BotOrderMessages::instantPayment($cardSmsPayableAmount);
+        } elseif (!empty($stateData['offer_quote']['id'])) {
+            $text .= "\n\n⏳ سهمیه این سفارش تا پایان مهلت ۳۰ دقیقه‌ای پرداخت رزرو است. اگر کارت‌به‌کارت را دستی انجام دادید، رسید را در همین مهلت بفرستید.";
+        } elseif (!empty($stateData['card_offer_order_id'])) {
+            $text .= "\n\n⏳ مهلت پرداخت و ارسال رسید ۳۰ دقیقه است.";
         }
 
         $text .=
             "\n\n━━━━━━━━━━━━━━━\n\n"
             . "💳 شماره کارت:\n"
-            . "<code>{$setting->card_number}</code>\n\n"
+            . "<code>".e($setting->card_number)."</code>\n\n"
             . "👤 به نام: "
-            . "<b>{$setting->card_holder}</b>";
+            . "<b>".e($setting->card_holder)."</b>";
 
         if ($cardSmsPayableAmount > 0) {
-            $text .=
-                "\n\n━━━━━━━━━━━━━━━\n\n"
-                . "✅ با واریز مبلغ دقیق قابل پرداخت، نیازی به ارسال رسید نیست و پرداخت شما آنی تأیید خواهد شد.\n\n"
-                . "⏳ اگر تا ۵ دقیقه پس از پرداخت، سفارش به‌صورت خودکار تأیید نشد، تصویر رسید را ارسال کنید.\n\n"    
-                . "🧾 اگر مبلغ اصلی سفارش را واریز کردید، ارسال رسید الزامی است.\n\n"
-                . "⏱ تأیید رسید شما ممکن است تا ۳۰ دقیقه زمان ببرد.";
+            $text .= !empty($stateData['offer_quote']['id'])
+                ? "\n\n⏳ مهلت پرداخت و رزرو سهمیه جشنواره: <b>۳۰ دقیقه</b>"
+                : "\n\n⏳ مهلت پرداخت: <b>۳۰ دقیقه</b>";
+            $text .= "\n\n━━━━━━━━━━━━━━━\n\n"
+                . "✅ با واریز مبلغ دقیق، نیازی به ارسال رسید نیست و پرداخت شما به‌صورت خودکار تأیید می‌شود.\n\n"
+                . "⚠️ اگر تا ۵ دقیقه پس از پرداخت، سفارش شما تأیید نشد، تصویر رسید را ارسال کنید.";
         } else {
             $text .=
                 "\n\n━━━━━━━━━━━━━━━\n\n"
@@ -2784,9 +2956,7 @@ class UserBotWebhookController extends Controller
         ]);
 
         $cardSmsOrderId = (int) (
-            $stateData[
-                'card_sms_order_id'
-            ] ?? 0
+            $stateData['card_sms_order_id'] ?? $stateData['card_offer_order_id'] ?? 0
         );
 
         if (
@@ -2934,6 +3104,13 @@ class UserBotWebhookController extends Controller
             ->latest('id')
             ->first();
 
+        if ($activeOrder && ($activeOrder->order_type !== $orderType || $activeOrder->plan_key !== $selected['plan_key']
+            || $activeOrder->account_email !== (in_array($orderType,['buy_account','store'],true) ? null : $session->account_email)
+            || (string) $activeOrder->requested_email !== strtolower($stateData['requested_email'] ?? '')
+            || (int) $activeOrder->traffic_gb !== (int) $trafficGb || (int) $activeOrder->amount !== (int) $amount)) {
+            $bot->sendMessage($chatId, '⚠️ ابتدا سفارش رمزارزی قبلی را پرداخت یا لغو کنید.', UserBotKeyboard::back());
+            return;
+        }
         if ($activeOrder) {
             $session->update([
                 'state' => null,
@@ -2968,45 +3145,66 @@ class UserBotWebhookController extends Controller
             $bscStartBlock = $this->resolveUserBotBscStartBlock($setting);
         }
 
-        $order = UserBotOrder::create([
-            'setting_id' => $setting->id,
-            'session_id' => $session->id,
-            'order_type' => $orderType,
-            'order_code' => $this->generateOrderCode(),
-            'plan_key' => $selected['plan_key'] ?? null,
-            'account_email' => $session->account_email,
-            'traffic_gb' => $trafficGb ? (int) $trafficGb : null,
-            'amount' => $amount,
-            'payment_method' => 'crypto',
-            'crypto_asset' => $wallet->asset,
-            'crypto_network' => $wallet->network,
-            'crypto_wallet_address' => $wallet->wallet_address,
-            'crypto_amount' => $cryptoAmount,
-            'crypto_base_amount' => $baseCryptoAmount,
-            'crypto_unique_extra' => $uniqueExtra,
-            'crypto_expires_at' => now()->addMinutes(30),
-            'bsc_start_block' => $bscStartBlock,
-            'bsc_last_checked_block' => null,
-            'crypto_meta' => [
-                'telegram_chat_id' => $chatId,
-                'telegram_username' => $session->telegram_username,
-                'rate_toman' => $rateToman,
-                'rate_source' => 'nobitex',
-            ],
-            'status' => 'crypto_pending',
-            'payload' => [
-                'selected_plan' => $selected,
-                'telegram_chat_id' => $chatId,
-                'telegram_username' => $session->telegram_username,
-            ],
-        ]);
+        try {
+            $order = DB::transaction(function () use (
+                $setting, $session, $stateData, $orderType, $selected, $trafficGb, $amount, $wallet,
+                $cryptoAmount, $baseCryptoAmount, $uniqueExtra, $bscStartBlock, $chatId, $rateToman
+            ) {
+                UserBotSetting::query()->whereKey($setting->id)->lockForUpdate()->firstOrFail();
+                $existing = UserBotOrder::query()->where('setting_id', $setting->id)->where('session_id', $session->id)
+                    ->whereIn('status', ['crypto_pending', 'crypto_checking'])->where('crypto_expires_at', '>', now())
+                    ->latest('id')->first();
+                if ($existing) {
+                    return $existing;
+                }
+                $offer = app(UserBotOffers::class)->confirm($setting, $session, $stateData, [
+                    'selected_plan' => $selected,
+                    'telegram_chat_id' => $chatId,
+                    'telegram_username' => $session->telegram_username,
+                ]);
+                return UserBotOrder::create($offer + [
+                    'setting_id' => $setting->id,
+                    'session_id' => $session->id,
+                    'order_type' => $orderType,
+                    'order_code' => $this->generateOrderCode(),
+                    'plan_key' => $selected['plan_key'] ?? null,
+                    ...isset($stateData['requested_email']) ? ['requested_email' => $stateData['requested_email']] : [],
+                    'account_email' => $orderType==='store' ? null : $session->account_email,
+                    'traffic_gb' => $trafficGb ? (int) $trafficGb : null,
+                    'amount' => $amount,
+                    'payment_method' => 'crypto',
+                    'crypto_asset' => $wallet->asset,
+                    'crypto_network' => $wallet->network,
+                    'crypto_wallet_address' => $wallet->wallet_address,
+                    'crypto_amount' => $cryptoAmount,
+                    'crypto_base_amount' => $baseCryptoAmount,
+                    'crypto_unique_extra' => $uniqueExtra,
+                    'crypto_expires_at' => now()->addMinutes(30),
+                    'bsc_start_block' => $bscStartBlock,
+                    'bsc_last_checked_block' => null,
+                    'crypto_meta' => [
+                        'telegram_chat_id' => $chatId,
+                        'telegram_username' => $session->telegram_username,
+                        'rate_toman' => $rateToman,
+                        'rate_source' => 'nobitex',
+                    ],
+                    'status' => 'crypto_pending',
+                ]);
+            }, 3);
+        } catch (UserBotOfferChanged) {
+            $this->refreshOfferQuote($bot, $setting, $session, $chatId);
+            return;
+        } catch (\DomainException $e) {
+            $bot->sendMessage($chatId, '⚠️ '.e($e->getMessage()), UserBotKeyboard::back());
+            return;
+        }
 
         $session->update([
             'state' => null,
             'state_data' => null,
         ]);
 
-        $this->sendUserBotCryptoOrderMessage($bot, $setting, $session, $order, false, $isVolumePartner, $isBothPartner, $isVolumeAccount);
+        $this->sendUserBotCryptoOrderMessage($bot, $setting, $session, $order, !$order->wasRecentlyCreated, $isVolumePartner, $isBothPartner, $isVolumeAccount);
     }
 
     private function sendUserBotCryptoOrderMessage(
@@ -3022,7 +3220,7 @@ class UserBotWebhookController extends Controller
         $remainingText = 'نامشخص';
 
         if ($order->crypto_expires_at) {
-            $seconds = now()->diffInSeconds($order->crypto_expires_at, false);
+            $seconds = (int) now()->diffInSeconds($order->crypto_expires_at, false);
 
             if ($seconds <= 0) {
                 $remainingText = 'منقضی شده';
@@ -3047,8 +3245,8 @@ class UserBotWebhookController extends Controller
                 . "تا دریافت نتیجه، امکان ثبت سفارش رمزارزی جدید وجود ندارد.\n\n"
                 . "شماره سفارش: <b>{$orderNo}</b>\n\n"
                 . "مبلغ سفارش: " . number_format((int) $order->amount) . " تومان\n"
-                . "ارز: <code>{$order->crypto_asset}</code>\n"
-                . "شبکه: <code>{$order->crypto_network}</code>\n"
+                . "ارز: <code>".e($order->crypto_asset)."</code>\n"
+                . "شبکه: <code>".e($order->crypto_network)."</code>\n"
                 . "مبلغ دقیق پرداخت: <code>" . number_format((float) $order->crypto_amount, 6, '.', '') . "</code>\n"
                 . "زمان باقی‌مانده تا انقضای سفارش: {$remainingText}";
 
@@ -3056,8 +3254,8 @@ class UserBotWebhookController extends Controller
                 $session->telegram_chat_id,
                 $msg,
                 $session->is_logged_in
-                    ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
-                    : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
+                    ? UserBotKeyboard::forSession($session, $setting)
+                    : (new BotAccounts($setting,$session))->guestHome($isVolumePartner && !$isBothPartner)
             );
 
             return;
@@ -3075,17 +3273,18 @@ class UserBotWebhookController extends Controller
                 is_array($selected) ? $selected : [],
                 $order->traffic_gb ? (int) $order->traffic_gb : null,
                 (int) $order->amount,
-                '💰 مبلغ سفارش'
+                '💰 مبلغ قابل پرداخت', $order
             )
             . "\n\n"
             . "شماره سفارش: <b>{$orderNo}</b>\n"
             . "وضعیت: در انتظار پرداخت\n"
             . "\n\n━━━━━━━━━━━━━━━\n\n"
-            . "ارز: <code>{$order->crypto_asset}</code>\n"
-            . "شبکه: <code>{$order->crypto_network}</code>\n"
+            . "ارز: <code>".e($order->crypto_asset)."</code>\n"
+            . "شبکه: <code>".e($order->crypto_network)."</code>\n"
             . "مبلغ دقیق پرداخت: <code>" . number_format((float) $order->crypto_amount, 6, '.', '') . "</code>\n\n"
-            . "آدرس ولت:\n<code>{$order->crypto_wallet_address}</code>\n\n"
+            . "آدرس ولت:\n\n<code>".e($order->crypto_wallet_address)."</code>\n\n"
             . "⏳ مهلت پرداخت: ۳۰ دقیقه\n"
+            . ($order->offer_id ? "سهمیهٔ این سفارش تا پایان مهلت پرداخت رزرو است.\n" : '')
             . "⏱ زمان باقی‌مانده تا انقضای سفارش: {$remainingText}\n"
             . "\n\n━━━━━━━━━━━━━━━\n\n"
             . "📌 حتماً نام ارز - شبکه انتقال - مبلغ دقیق - آدرس ولت را مطابق موارد بالا رعایت کنید.\n"
@@ -3105,8 +3304,8 @@ class UserBotWebhookController extends Controller
             $session->telegram_chat_id,
             $msg,
             $session->is_logged_in
-                ? UserBotKeyboard::user($isVolumeAccount, app(\App\Services\UserBot\AccountTrafficResetPolicy::class)->hasPeriodicReset($session->account_snapshot ?: []))
-                : UserBotKeyboard::guest((bool) $setting->active_users_only, $isVolumePartner && !$isBothPartner)
+                ? UserBotKeyboard::forSession($session, $setting)
+                : (new BotAccounts($setting,$session))->guestHome($isVolumePartner && !$isBothPartner)
         );
     }
 

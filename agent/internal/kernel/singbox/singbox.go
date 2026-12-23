@@ -708,3 +708,17 @@ func (s *SingBox) SetConnectionAdmission(fn admission.AcquireFunc) {
 		s.connTracker.SetConnectionAdmission(fn)
 	}
 }
+
+func (s *SingBox) RawUsage(uid int) (int64, bool) {
+	ct := s.connTrackerSafe()
+	if ct == nil {
+		return 0, false
+	}
+	ct.usersMu.RLock()
+	defer ct.usersMu.RUnlock()
+	us := ct.users[uid]
+	if us == nil {
+		return 0, false
+	}
+	return us.upload.Load() + us.download.Load(), true
+}

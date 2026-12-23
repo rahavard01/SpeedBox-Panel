@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "owners": {
+    "activision": ["activision.com", "callofduty.com"],
+    "blizzard": ["battle.net", "blizzard.com"],
+    "ea": ["ea.com", "easports.com", "origin.com"],
+    "epicgames": ["epicgames.com", "epicgames.dev"],
+    "gaijin": ["gaijin.net", "warthunder.com"],
+    "nintendo": ["nintendo.com", "nintendo.net"],
+    "playstation": ["playstation.com", "playstation.net", "sonyentertainmentnetwork.com"],
+    "pubg": ["pubg.com", "pubgmobile.com"],
+    "riot": ["leagueoflegends.com", "riotgames.com", "valorant.com"],
+    "roblox": ["roblox.com"],
+    "rockstar": ["rockstargames.com"],
+    "steam": ["steamcommunity.com", "steampowered.com", "steamserver.net"],
+    "supercell": ["supercell.com", "supercell.net"],
+    "ubisoft": ["ubi.com", "ubisoft.com"],
+    "wargaming": ["wargaming.net", "worldoftanks.com"],
+    "xbox": ["xbox.com", "xboxlive.com"]
+  },
+  "denied_suffixes": [
+    "akamai.net", "akamaihd.net", "akamaized.net", "akamaitechnologies.com", "amazonaws.com",
+    "appspot.com", "azureedge.net", "azurewebsites.net", "blob.core.windows.net", "cdninstagram.com",
+    "cloudflare.com", "cloudflare.net", "cloudfront.net", "discord.com", "discordapp.com", "edgekey.net",
+    "edgesuite.net", "fastly.net", "fastlylb.net", "githubusercontent.com", "googleapis.com", "googlevideo.com",
+    "instagram.com", "instagr.am", "netflix.com", "pages.dev", "spotify.com", "t.me", "tdesktop.com",
+    "telegram-cdn.org", "telegram.me", "telegram.org", "telegra.ph", "telesco.pe", "trafficmanager.net",
+    "workers.dev", "youtu.be", "youtube.com", "youtube-nocookie.com", "ytimg.com"
+  ],
+  "bulk_labels": ["cdn", "content", "delivery", "download", "downloads", "media", "patch", "patches", "stream", "update", "updates", "video", "vod"],
+  "purposes": {
+    "authentication": ["account", "accounts", "auth", "identity", "login", "oauth", "signin", "sso"],
+    "api": ["api", "gateway"],
+    "matchmaking": ["lobby", "matchmaking"]
+  }
+}

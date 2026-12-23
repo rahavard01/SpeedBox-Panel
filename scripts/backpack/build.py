@@ -37,7 +37,10 @@ def prepare(work):
     with tarfile.open(HERE/'upstream-source.tar.gz') as archive: archive.extractall(work,filter='data')
     source=work/'BackPack'
     apply(source)
-    files=['speedbox.go']
+    files=['speedbox.go','internal/client/client.go','internal/client/plain.go',
+           'internal/server/server.go','internal/server/plain.go',
+           'internal/plain/core/layer.go','internal/plain/core/wsconn.go']
+    files += [str(p.relative_to(source)) for p in (source/'internal/plain/core').glob('speedbox_*.go')]
     files += [str(p.relative_to(source)) for p in (source/'internal/manage').glob('speedbox_*.go')]
     files += [str(p.relative_to(source)) for p in (source/'internal/tunnel/l3').glob('speedbox_*.go')]
     subprocess.run(['gofmt','-w',*files],cwd=source,check=True)
@@ -56,7 +59,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='speedbox-backpack-build-') as directory:
         work=pathlib.Path(directory);source=prepare(work)
         # Tests must include libpcap: a CGO-free build cannot run new direct PCK.
-        subprocess.run(['go','test','./internal/manage','./internal/tunnel/l3',
+        subprocess.run(['go','test','./internal/manage','./internal/tunnel/l3','./internal/plain/core',
                         './internal/client/transport','./internal/server/transport',
                         './internal/utils/handlers','./internal/utils/network',
                         './internal/web','-count=1','-timeout=30m'],cwd=source,check=True)

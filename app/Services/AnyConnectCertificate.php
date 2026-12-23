@@ -13,7 +13,7 @@ final class AnyConnectCertificate
     {
     }
 
-    public static function settings(Request $request, string $domain, ?array $previous = null, int $endpointPort = 443): ?array
+    public static function settings(Request $request, string $domain, ?array $previous = null, ?int $endpointPort = 443): ?array
     {
         if (!$request->has('certificate')) return $previous;
         $input = $request->validate([
@@ -31,8 +31,8 @@ final class AnyConnectCertificate
         if ($mode === 'existing') return null;
         if ($mode === 'http') {
             $httpPort = (int) ($input['http_port'] ?? $previous['http_port'] ?? 80);
-            if ($endpointPort === 80 || $endpointPort === $httpPort) {
-                self::invalid('پورت ورودی AnyConnect باید با پورت عمومی ۸۰ و پورت چالش HTTP متفاوت باشد.');
+            if ($endpointPort !== null && ($endpointPort === 80 || $endpointPort === $httpPort)) {
+                self::invalid('پورت سرویس باید با پورت عمومی ۸۰ و پورت چالش HTTP متفاوت باشد.');
             }
             return ['mode' => $mode, 'email' => $input['email'] ?? '', 'http_port' => $httpPort];
         }
@@ -69,8 +69,8 @@ final class AnyConnectCertificate
     public function prepare(AnyConnectInstance $instance, array $policy): ?string
     {
         $settings = $instance->certificate_config ?? ['mode' => 'existing'];
-        $revision = hash('sha256', implode(':', [$instance->owner_id, $instance->server->updated_at,
-            $instance->ingress?->updated_at, $instance->getRawOriginal('certificate_config')]));
+        $revision = hash('sha256', implode(':', [$instance->owner_id, $instance->managed_server_id, $instance->server->updated_at,
+            $instance->ingress_server_id, $instance->ingress?->updated_at, $instance->getRawOriginal('certificate_config')]));
         $cacheKey = 'anyconnect:certificate:'.$instance->id;
         $cached = Cache::get($cacheKey);
         if ($cached && $cached['revision'] === $revision) return $cached['error'];

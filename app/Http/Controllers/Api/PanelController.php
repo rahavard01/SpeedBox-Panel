@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\DailyUserTraffic;
 use Illuminate\Http\Request;
 use App\Models\V2User;
 use Illuminate\Support\Facades\DB;
@@ -117,24 +118,7 @@ class PanelController extends Controller
             }
         }
 
-        $perPage = (int) ($data["per_page"] ?? 20);
-
-        $base = DB::table("v2_stat_user as s")
-            ->join("v2_user as u", "u.id", "=", "s.user_id")
-            ->where("u.email", $data["email"])
-            ->selectRaw("
-                DATE(FROM_UNIXTIME(s.record_at + 12600)) as day,
-                SUM(s.u) as upload,
-                SUM(s.d) as download,
-                SUM(s.u + s.d) as total,
-                MAX(s.server_rate) as server_rate
-            ")
-            ->groupBy("day");
-
-        $rows = DB::query()
-            ->fromSub($base, "x")
-            ->orderByDesc("day")
-            ->paginate($perPage);
+        $rows = DailyUserTraffic::forEmail($data["email"], (int) ($data["per_page"] ?? 20), (int) ($data["page"] ?? 1));
 
         return response()->json([
             "status" => "ok",
@@ -191,7 +175,7 @@ class PanelController extends Controller
                     $qq->where("t.reference_type", "v2_user")
                         ->where("t.reference_id", $userId);
                 })
-                ->orWhereRaw("JSON_CONTAINS(t.meta, ?, '$.user_ids')", [json_encode($userId)]);
+                ->orWhereJsonContains('t.meta->user_ids',$userId);
             })
             ->select([
                 "t.id",
@@ -204,7 +188,7 @@ class PanelController extends Controller
                 "t.performed_by_role",
                 "t.meta",
             ])
-            ->orderByDesc("t.created_at")
+            ->orderByRaw("COALESCE(" . DB::connection()->getQueryGrammar()->wrap('t.meta->received_at') . ", t.created_at) DESC")
             ->orderByDesc("t.id")
             ->paginate($perPage);
 
@@ -267,11 +251,13 @@ class PanelController extends Controller
                 $trafficGb = (int) $meta["volume_gb"];
             }
 
+            $grant=isset($meta['received_at']) && in_array($r->type,['gift_trial','gift_reward'],true);
             return [
                 "id"                => (int) $r->id,
-                "created_at"        => $r->created_at,
+                "created_at"        => $grant?$meta["received_at"]:$r->created_at,
                 "type"              => $r->type ?? "-",
-                "amount"            => $signed,
+                "amount"            => $grant?0:$signed,
+                "campaign_label" => $grant?\App\Services\Growth\Gifts::label($r->type,$meta):null,
                 "status"            => $r->status ?? "unknown",
                 "reservation_state" => $r->reservation_history ? end($r->reservation_history)["state"] : null,
                 "reservation_history" => $r->reservation_history,
@@ -402,6 +388,13 @@ class PanelController extends Controller
 
         if ($affected === 0) {
             return response()->json(['status' => 'error', 'message' => 'Not found'], 404);
+        }
+
+        $account = DB::table('v2_user')->where('email', $validated['email'])->first();
+        if (($account->service_type ?? null) === 'outline' && $account->outline_instance_id) {
+            \App\Jobs\SyncOutline::dispatch((int) $account->outline_instance_id);
+        } elseif (($account->service_type ?? null) === 'smartdns' && $account->smart_dns_instance_id) {
+            \App\Jobs\SyncSmartDns::dispatch((int) $account->smart_dns_instance_id);
         }
 
         return response()->json(['status' => 'ok']);

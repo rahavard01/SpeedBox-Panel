@@ -10,7 +10,8 @@ use Illuminate\Validation\ValidationException;
 final class NetworkTunnelRules
 {
     public const GRE = ['gre', 'gretap', 'ip6gre', 'ip6gretap'];
-    public const VERSIONS = ['2.11.5', '3.0.0'];
+    public const GOST_VERSION = '3.3.3';
+    public const VERSIONS = [self::GOST_VERSION];
 
     public static function fail(string $field, string $message): never
     {
@@ -44,7 +45,7 @@ final class NetworkTunnelRules
             'public_host' => 'required|string|max:253', 'peer_host' => 'required|string|max:253',
             'address_source'=>['sometimes',Rule::in(['servers','custom'])],
             'ip_family'=>['nullable',Rule::in(['ipv4','ipv6'])],
-            'local_endpoint' => 'nullable|string|max:64', 'version' => ['required', Rule::in(self::VERSIONS)],
+            'local_endpoint' => 'nullable|string|max:64', 'version' => ['required', Rule::in([...self::VERSIONS, '2.11.5', '3.0.0'])],
             'transport' => ['required', Rule::in(['tcp', 'grpc', ...self::GRE])],
             'protocol' => ['required', Rule::in(['tcp', 'udp', 'both'])],
             'tunnel_port' => 'nullable|integer|between:1,65535',
@@ -96,7 +97,7 @@ final class NetworkTunnelRules
         } else {
             if (!in_array($data['transport'],['tcp','grpc'],true)) self::fail('transport','روش GOST معتبر نیست.');
             if (!$existing && $data['transport']==='grpc') self::fail('transport','برای اتصال جدید GOST، انتقال مستقیم را انتخاب کنید.');
-            if ($data['transport']==='grpc' && $data['version']!=='3.0.0') self::fail('version','انتقال gRPC به GOST نسخه ۳ نیاز دارد.');
+            $data['version'] = self::GOST_VERSION;
             if ($data['transport']==='grpc' && empty($data['tunnel_port'])) self::fail('tunnel_port','پورت ارتباط gRPC را وارد کنید.');
             if ($data['proxy_protocol']) self::fail('proxy_protocol','ارسال PROXY در نسخه‌های بسته‌بندی‌شده پشتیبانی نمی‌شود.');
             if ($data['quota_gb']>0) self::fail('quota_gb','سهمیه در این نسخه برای GRE قابل انتخاب است؛ آمار عمومی سیستم جایگزین مصرف GOST نیست.');

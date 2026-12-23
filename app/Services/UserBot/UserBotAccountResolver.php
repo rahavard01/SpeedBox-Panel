@@ -3,6 +3,7 @@
 namespace App\Services\UserBot;
 
 use App\Models\UserBotSetting;
+use App\Services\BotAccountMessages;
 use App\Support\JalaliDateFormatter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -80,85 +81,54 @@ class UserBotAccountResolver
 
     public function trafficText(array $snapshot): string
     {
+        if (($snapshot['service_type'] ?? null) === 'smartdns') return '📊 حجم Smart DNS نامحدود است.';
         $total = (int) ($snapshot['transfer_enable'] ?? 0);
         $used = (int)($snapshot['u'] ?? 0) + (int)($snapshot['d'] ?? 0);
         $remain = max(0, $total - $used);
 
         return "📊 <b>وضعیت ترافیک اکانت</b>\n\n"
-            . "👤 نام کاربری: <code>" . e($this->formatUsername($snapshot['email'] ?? null)) . "</code>\n"
-            . "📦 ترافیک کل: <b>" . $this->formatBytes($total) . "</b>\n"
-            . "🔥 ترافیک مصرفی: <b>" . $this->formatBytes($used) . "</b>\n"
-            . "✅ ترافیک باقی‌مانده: <b>" . $this->formatBytes($remain) . "</b>";
+            .BotAccountMessages::identity((object) $snapshot)."\n"
+            ."📦 ترافیک کل: <b>".BotAccountMessages::bytes($total)."</b>\n"
+            ."🔥 ترافیک مصرفی: <b>".BotAccountMessages::bytes($used)."</b>\n"
+            ."✅ ترافیک باقی‌مانده: <b>".BotAccountMessages::bytes($remain)."</b>";
     }
 
     public function expiryText(array $snapshot): string
     {
-        $email = e($this->formatUsername($snapshot['email'] ?? null));
+        $account = (object) $snapshot;
         $expiredAt = $snapshot['expired_at'] ?? null;
 
         if (!\App\Services\SubscriptionValidity::hasExpiry($expiredAt)) {
             return "⏳ <b>تاریخ انقضا</b>\n\n"
-                . "👤 نام کاربری: <code>{$email}</code>\n"
+                . BotAccountMessages::identity($account)."\n"
                 . "♾ این اکانت تاریخ انقضا ندارد.";
         }
 
         $ts = (int) $expiredAt;
-        $date = JalaliDateFormatter::forTelegram($ts, 'H:i d-m-Y', '-');
+        $date = JalaliDateFormatter::forTelegram($ts, 'H:i Y/m/d', '-');
         $days = $this->formatRemainingTime($ts);
 
         return "⏳ <b>تاریخ انقضا</b>\n\n"
-            . "👤 نام کاربری: <code>{$email}</code>\n"
+            . BotAccountMessages::identity($account)."\n"
             . "📅 تاریخ انقضا: <b>{$date}</b>\n"
             . "🕒 زمان باقی‌مانده: <b>{$days}</b>";
     }
 
     public function accountInfoText(array $snapshot, ?string $subLink): string
     {
-        $total = (int) ($snapshot['transfer_enable'] ?? 0);
-        $used = (int) ($snapshot['u'] ?? 0) + (int) ($snapshot['d'] ?? 0);
-        $remain = max(0, $total - $used);
-
-        $email = e($this->formatUsername($snapshot['email'] ?? null));
-        $planTitle = $this->resolvePlanTitle($snapshot);
-        $expiredAt = $snapshot['expired_at'] ?? null;
-
-        if (!\App\Services\SubscriptionValidity::hasExpiry($expiredAt)) {
-            $expireText = "♾ بدون تاریخ انقضا";
-            $daysText = "♾ نامحدود";
-        } else {
-            $ts = (int) $expiredAt;
-            $expireText = JalaliDateFormatter::forTelegram($ts, 'H:i d-m-Y', '-');
-            $daysText = $this->formatRemainingTime($ts);
-        }
-
-        $subLink = trim((string) $subLink);
-        $subText = $subLink !== '' ? e($subLink) : '-';
-
-        $serviceType = $snapshot['service_type'] ?? 'v2ray';
-        $serviceName = \App\Services\SubscriptionServiceType::label($serviceType);
-        $anyConnect = $serviceType === 'anyconnect'
+        $type = $snapshot['service_type'] ?? 'v2ray';
+        $row = in_array($type, ['anyconnect', 'ikev2', 'l2tp', 'smartdns'], true)
             ? DB::table('v2_user')->where('id', $snapshot['id'] ?? 0)->where('email', $snapshot['email'] ?? '')
-                ->where('service_type', 'anyconnect')->first() : null;
-        if ($anyConnect) $email = \App\Services\BotAccountMessages::username($anyConnect);
-        return "🔰 <b>اطلاعات کاربری</b>\n\n"
-            . "👤 نام کاربری: <code>{$email}</code>\n"
-            . "🛡 سرویس: <b>{$serviceName}</b>\n"
-            . ($planTitle !== '' ? "🧩 طرح فعال: <b>" . e($planTitle) . "</b>\n" : "")
-            . "📦 ترافیک کل: <b>" . $this->formatBytes($total) . "</b>\n"
-            . "🔥 ترافیک مصرفی: <b>" . $this->formatBytes($used) . "</b>\n"
-            . "✅ ترافیک باقی‌مانده: <b>" . $this->formatBytes($remain) . "</b>\n"
-            . "📅 تاریخ انقضا: <b>{$expireText}</b>\n"
-            . "🕒 زمان باقی‌مانده: <b>{$daysText}</b>\n"
-            . ($anyConnect ? "🔒 محدودیت اتصال: <b>".($anyConnect->device_limit ?: 'نامحدود')."</b>\n" : '')
-            . "\n"
-            . (!empty($snapshot['reservation']) ? "📦 طرح رزرو: <b>" . e($snapshot['reservation']['title']) . "</b>\n📊 ترافیک: " . e($snapshot['reservation']['traffic_label']) . "\n⏳ " . e($snapshot['reservation']['activation_label']) . "\n\n" : '')
-            . ($anyConnect
-                ? \App\Services\BotAccountMessages::anyConnectDetails($anyConnect, $subLink, false)
-                : (($serviceType === 'wireguard' ? "🔗 لینک اشتراک:\n" : "🔗 لینک سابسکرایب:\n")
-                    . "<code>{$subText}</code>" . ($serviceType === 'wireguard' ? "\n\n".\App\Services\BotAccountMessages::guidance() : '')));
+                ->where('service_type', $type)->first()
+            : null;
+        $account = (object) [...$snapshot, ...(array) $row];
+        $account->account_plan_name = $this->resolvePlanTitle((array) $account);
+
+        return BotAccountMessages::information($account, $subLink,
+            $this->formatRemainingTime($account->expired_at ?? null), $snapshot['reservation'] ?? null);
     }
 
-    private function formatRemainingTime(?int $expiredAt): string
+    public function formatRemainingTime(?int $expiredAt): string
     {
         if (!\App\Services\SubscriptionValidity::hasExpiry($expiredAt)) {
             return '♾ نامحدود';
@@ -196,7 +166,7 @@ class UserBotAccountResolver
         }
 
         $user = $query->first();
-        if (!$user) return null;
+        if (!$user || !hash_equals((string) ($user->token ?? $user->uuid ?? ''), $token)) return null;
 
         if (!$this->belongsToOwner($setting, $user)) {
             return null;
@@ -214,6 +184,8 @@ class UserBotAccountResolver
                 'email' => $user->email ?? null,
                 'transfer_enable' => $user->transfer_enable ?? null,
                 'banned' => $user->banned ?? 0,
+                'device_limit' => $user->device_limit ?? null,
+                'anyconnect_instance_id' => $user->anyconnect_instance_id ?? null,
                 'traffic_warning_version' => $user->traffic_warning_version ?? 0,
                 'last_reset_at' => $user->last_reset_at ?? null,
                 'reset_count' => $user->reset_count ?? 0,
@@ -229,7 +201,7 @@ class UserBotAccountResolver
         ];
     }
 
-    private function extractToken(string $input): ?string
+    public function extractToken(string $input): ?string
     {
         $input = trim($input);
         if ($input === '') return null;
@@ -254,7 +226,7 @@ class UserBotAccountResolver
         return null;
     }
 
-    private function belongsToOwner(UserBotSetting $setting, object $user): bool
+    public function belongsToOwner(UserBotSetting $setting, object $user): bool
     {
         if ($setting->owner_type === 'admin') {
             return true;
@@ -263,13 +235,7 @@ class UserBotAccountResolver
         $partner = DB::table('panel_users')->where('id', $setting->owner_id)->first();
         if (!$partner) return false;
 
-        $partnerCode = trim((string) ($partner->code ?? ''));
-        $email = strtolower((string) ($user->email ?? ''));
-
-        if ($partnerCode === '' || !str_contains($email, '@')) return false;
-        [$local, $domain] = explode('@', $email, 2);
-        $code = strtolower($partnerCode);
-        return $local === $code || (explode('.', $domain)[0] ?? '') === $code;
+        return \App\Services\PanelAccountOwnership::unambiguous((string) $user->email, $partner);
     }
 
     private function resolvePlanTitle(array $snapshot): string

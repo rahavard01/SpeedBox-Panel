@@ -1,0 +1,598 @@
+body.Halloween {
+  --focus: 44%;
+  --offset: 34px;
+  --bg: #0e0918;
+  --panel: #1f162d;
+  --tone: #281839;
+  --soft: #302341;
+  --border: #533863;
+  --muted: #cabcdb;
+  --a: #ffa148;
+  --glow: #571e834d;
+  --end: #ff682e;
+  --buttonText: #2d160e;
+  --btn: linear-gradient(110deg, #ff873b, #ffc164);
+  --shine: #ce91fc;
+}
+body.Yalda {
+  --focus: 2%;
+  --offset: 44px;
+  --bg: #130609;
+  --panel: #291116;
+  --soft: #3b1920;
+  --tone: #401721;
+  --border: #613037;
+  --a: #ff8687;
+  --end: #e8344e;
+  --muted: #dfbfc5;
+  --glow: #9621384a;
+  --buttonText: white;
+  --btn: linear-gradient(110deg, #b91d40, #e1364a);
+  --shine: #f5bc70;
+}
+body.Ramadan {
+  --focus: 25%;
+  --offset: 32px;
+  --bg: #03161d;
+  --panel: #092831;
+  --soft: #103844;
+  --tone: #113641;
+  --border: #28535b;
+  --muted: #a9ced2;
+  --a: #ffd489;
+  --end: #cb9044;
+  --glow: #0365795a;
+  --buttonText: #352304;
+  --btn: linear-gradient(120deg, #db9c4f, #ffe7aa 60%, #efbd70);
+  --shine: #6fe3d7;
+}
+body.Nowruz {
+  --focus: 45%;
+  --offset: 22px;
+  --bg: #041714;
+  --panel: #0c2d29;
+  --soft: #153e35;
+  --tone: #1c4335;
+  --border: #32574d;
+  --muted: #b3d4c9;
+  --a: #ffb3c3;
+  --end: #ff7b99;
+  --glow: #39745651;
+  --buttonText: #321526;
+  --btn: linear-gradient(110deg, #ff9fb3, #ffccbe);
+  --shine: #a7efb1;
+}
+body.Christmas {
+  --focus: 34%;
+  --offset: 42px;
+  --bg: #050f21;
+  --panel: #0f2039;
+  --tone: #152944;
+  --soft: #1a3353;
+  --border: #304c6b;
+  --muted: #b3c7e2;
+  --a: #ffd797;
+  --end: #ff6e6f;
+  --glow: #1e548c61;
+  --buttonText: white;
+  --btn: linear-gradient(105deg, #b52137, #ed404d);
+  --shine: #80ceff;
+}
+body[data-theme] {
+  --rr: 20px;
+  --ink: #fffafb;
+  color: var(--ink);
+  min-height: 100svh;
+  background:
+    radial-gradient(ellipse at 78% 4%, var(--glow), transparent 55%),
+    radial-gradient(ellipse at 3% 54%, color-mix(in srgb, var(--shine) 7%, transparent), transparent 67%),
+    var(--bg);
+  background-attachment: fixed;
+}
+#season-sky {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.season-scene {
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  text-shadow: 0 1px 5px #000;
+}
+@font-face {
+  font-family: 'SB Persian';
+  src: url('./fonts/persian.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SB Ramadan';
+  src: url('./fonts/ramadan.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SB Christmas';
+  src: url('./fonts/christmas.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SB Halloween';
+  src: url('./fonts/halloween.woff2') format('woff2');
+  font-display: swap;
+}
+.season-greeting {
+  position: absolute;
+  isolation: isolate;
+  transform: translate(-50%, -50%) rotate(var(--tilt, 0deg));
+  white-space: nowrap;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--lettering, 'SB Persian'), serif !important;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1.15;
+  text-shadow:
+    0 1px 2px var(--shadow),
+    0 1px 5px var(--shadow),
+    0 0 10px var(--shadow);
+}
+.season-greeting::before {
+  content: '';
+  position: absolute;
+  inset: -38% -36% -58%;
+  background: radial-gradient(ellipse, var(--shade) 2%, transparent 71%);
+  z-index: -1;
+}
+.Yalda .season-greeting {
+  left: 51%;
+  top: 31%;
+  font-size: 6.4cqw;
+  --shade: #35030bd9;
+  --shadow: #300009;
+  color: #ffe3af;
+}
+.Yalda .season-greeting::after {
+  content: '';
+  position: absolute;
+  inset: 0 -7cqw;
+  background: linear-gradient(to right, transparent, #eeb259 13%, transparent 14% 86%, #eeb259 87%, transparent)
+    center / 100% 1px no-repeat;
+  opacity: 0.87;
+}
+.Ramadan .season-greeting {
+  left: 52.6%;
+  top: 35.65%;
+  font-size: 6.85cqw;
+  --lettering: 'SB Ramadan';
+  --shade: #001f2ada;
+  --shadow: #021927;
+  color: #ffe0a0;
+}
+.Nowruz .season-greeting {
+  left: 69%;
+  top: 32%;
+  font-size: 5.05cqw;
+  --shade: #10331aff;
+  --shadow: #022e1c;
+  color: #fff9ec;
+}
+.season-greeting > span {
+  display: block;
+  position: relative;
+  width: fit-content;
+  margin: auto;
+  font: inherit !important;
+}
+.Halloween .season-greeting {
+  left: 73.5%;
+  top: 63%;
+  font-size: 7.25cqw;
+  --lettering: 'SB Halloween';
+  --shade: #210831db;
+  --shadow: #1a0925;
+  color: #ffebc3;
+  line-height: 1;
+  letter-spacing: 0.012em;
+}
+.Halloween .season-greeting > span {
+  font: 600 0.4em/1.25 Georgia, serif !important;
+  font-size: 2.85cqw !important;
+  padding-left: 0.26em;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: #ffbf75;
+}
+.Christmas .season-greeting {
+  left: 56.4%;
+  top: 32.4%;
+  top: max(var(--greeting-top, 32.4%), calc(var(--name-clearance, 54px) + 10.6cqw));
+  font-size: 7.25cqw;
+  --lettering: 'SB Christmas';
+  --tilt: -5deg;
+  --shade: #04142edb;
+  --shadow: #040f24;
+  color: #fff7e3;
+  line-height: 1.01;
+  -webkit-text-stroke: 0.014em;
+}
+.Christmas .season-greeting > span {
+  font-size: 0.97em !important;
+}
+.Christmas .season-hat {
+  position: absolute;
+  width: 1.1em;
+  left: -0.65em;
+  top: -0.52em;
+  width: 7.75cqw;
+  left: -4.6cqw;
+  top: -3.65cqw;
+  filter: drop-shadow(0 1px 2px #0708169e);
+}
+@container (max-width: 358px) {
+  .Christmas .season-greeting {
+    --greeting-top: 34.25%;
+  }
+}
+.season-scene:before {
+  content: '';
+  position: absolute;
+  inset: -16px -16px auto;
+  height: 112px;
+  background: var(--art) var(--focus) top / cover;
+  filter: blur(9px);
+  z-index: -3;
+}
+.season-art {
+  position: absolute;
+  inset: var(--offset) 0 0;
+  z-index: -2;
+  background: var(--art) var(--focus) center / cover;
+  -webkit-mask-image: linear-gradient(transparent, black 26px);
+  mask-image: linear-gradient(transparent, black 26px);
+}
+.season-art canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--focus) center;
+}
+.season-scene:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    color-mix(in srgb, var(--panel) 87%, transparent),
+    color-mix(in srgb, var(--panel) 57%, transparent) 42px,
+    transparent 100px,
+    transparent 61%,
+    color-mix(in srgb, var(--panel) 68%, transparent) 87%,
+    var(--panel)
+  );
+}
+.panel {
+  box-shadow: 0 20px 40px #0002;
+  background: linear-gradient(145deg, var(--tone), var(--panel) 54%);
+}
+.portal .sum {
+  padding: 0;
+  justify-content: flex-start;
+  background: var(--panel);
+}
+.sum .who {
+  padding: 16px 23px 10px;
+  margin-bottom: 50%;
+}
+.season-scene .who .live {
+  background: #07352ec9;
+}
+.season-scene .who .person {
+  background: color-mix(in srgb, var(--soft) 76%, transparent);
+}
+.portal .ident b {
+  font:
+    600 16px/1.4 Arial,
+    sans-serif;
+}
+.portal .who .status-badge {
+  min-height: 25px;
+}
+.person {
+  width: 38px;
+  height: 38px;
+}
+.season-data {
+  display: flex;
+  flex-direction: column;
+  padding: 0 24px 23px;
+  flex: 1;
+  justify-content: space-between;
+}
+.season-data::before {
+  content: '';
+}
+.season-value {
+  padding: 5px 24px 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  line-height: 1.2;
+}
+.season-value b {
+  font-size: 16px;
+}
+.season-value > div {
+  margin-right: auto;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.season-value strong {
+  color: var(--a);
+  font-size: 46px;
+  letter-spacing: -1px;
+  margin-left: 3px;
+}
+#season-emblem {
+  display: inline-flex;
+  width: 25px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  color: var(--a);
+}
+#season-emblem svg {
+  width: 100%;
+  height: 100%;
+}
+.bar {
+  height: 9px;
+  margin: 11px 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--a) 15%, var(--panel));
+  overflow: hidden;
+}
+.bar > i {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(to right, var(--end), var(--a));
+}
+.Yalda .bar {
+  height: 11px;
+  mask-image: radial-gradient(ellipse 42% 48% at 50% 50%, black 95%, transparent 100%);
+  mask-size: 3.57142857% 100%;
+  mask-repeat: repeat-x;
+}
+.Halloween .bar {
+  mask-image: repeating-linear-gradient(-70deg, #000 0 3.1%, transparent 3.1% 3.57%);
+}
+.Christmas .bar i {
+  background: repeating-linear-gradient(
+    -45deg,
+    #ec4452 0 8px,
+    #ffe7e7 8px 11px,
+    #c93d53 11px 15px,
+    #fff5ed 15px 19px
+  );
+}
+.Ramadan .bar {
+  height: 7px;
+  outline: 1px solid #f7c86a33;
+  outline-offset: 2px;
+}
+.Nowruz .bar > i {
+  background: linear-gradient(90deg, #ffb4c5, #fff0ae, #a2ecac);
+}
+.season-data .info {
+  padding-top: 17px;
+  margin-top: 16px;
+}
+.info strong {
+  font-size: 15px;
+}
+.season-data .info svg {
+  color: var(--shine);
+}
+.code img {
+  display: block;
+  background: white;
+  width: 100%;
+  height: 100%;
+}
+.portal .code {
+  box-shadow:
+    0 0 0 3px var(--border),
+    0 0 32px color-mix(in srgb, var(--a) 9%, transparent);
+}
+.portal .copy,
+.portal #subscriptionConnection :is(a.copy-button, form.subscription-connection-field .copy-button) {
+  color: var(--buttonText);
+  font-weight: 800;
+}
+.copy svg {
+  width: 18px;
+  height: 18px;
+}
+.address {
+  font-family: Arial;
+  font-size: 13px;
+}
+.portal .linkpanel,
+.portal .learn {
+  padding: 23px;
+}
+.portal .heading {
+  font-size: 16px;
+  margin-bottom: 18px;
+}
+.portal .heading:after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(to left, var(--border), transparent);
+  margin-right: 5px;
+}
+.portal .copy {
+  transition:
+    filter 0.2s,
+    background-color 0.2s;
+}
+.tools {
+  min-width: 0;
+}
+.notice svg {
+  height: 17px;
+}
+.portal .speedbox-brand-footer {
+  padding-top: 9px;
+}
+.speedbox-brand-credit {
+  font: 500 11px Arial;
+}
+.speedbox-brand-name {
+  font: 800 11px Arial;
+}
+@media (min-width: 870px) {
+  .Christmas .season-greeting {
+    --name-clearance: 64px;
+  }
+  .desk {
+    grid-template-columns: 1.04fr 1fr;
+  }
+  .desk:has(.learn) .sum {
+    grid-row: 1/3;
+  }
+  .portal .learn {
+    --guide-inset: 23px;
+    grid-column: 2;
+  }
+  .tools {
+    flex-direction: row-reverse;
+    gap: 20px;
+  }
+  .code {
+    width: 132px;
+    height: 132px;
+  }
+  .acts p {
+    text-align: right;
+    font-size: 13px;
+  }
+  .acts {
+    gap: 15px;
+  }
+  .acts .address {
+    font-size: 12px;
+  }
+}
+@media (max-width: 869px) {
+  .portal {
+    padding-top: 24px;
+  }
+  .who .ident b {
+    font-size: 14px;
+  }
+  .portal .person {
+    width: 34px;
+    height: 34px;
+  }
+  .sum .who {
+    padding: 12px 16px 6px;
+  }
+  .season-data {
+    padding: 0 16px 17px;
+  }
+  .season-value strong {
+    font-size: 37px;
+  }
+  .season-value b,
+  .season-value > div {
+    font-size: 13px;
+  }
+  .season-value {
+    padding: 6px 16px 0;
+    gap: 6px;
+  }
+  #season-emblem {
+    width: 21px;
+    height: 21px;
+  }
+  .bar {
+    margin: 9px 0;
+    height: 8px;
+  }
+  .season-data .info {
+    margin-top: 14px;
+    padding-top: 13px;
+  }
+  .info strong {
+    font-size: 14px;
+  }
+  .portal .linkpanel,
+  .portal .learn {
+    padding: 16px;
+  }
+  .portal .heading {
+    margin-bottom: 15px;
+    font-size: 15px;
+  }
+}
+@media (max-width: 360px) {
+  .season-value b,
+  .season-value > div {
+    font-size: 12px;
+  }
+  .season-value,
+  .season-data {
+    padding-inline: 12px;
+  }
+  .info strong {
+    font-size: 12px;
+  }
+  .season-value strong {
+    font-size: 33px;
+  }
+}
+
+.season-value {
+  flex-wrap: wrap;
+}
+.season-value strong.compact {
+  font-size: clamp(22px, 5vw, 31px);
+}
+.portal .sum .reservation-note {
+  margin: 0 16px 16px;
+}
+.portal .season-data .bar {
+  width: 100%;
+}
+.portal .info svg {
+  flex-shrink: 0;
+}
+.portal .season-data {
+  min-width: 0;
+}
+.portal .ident {
+  min-width: 0;
+}
+.portal .season-data .bardata {
+  flex-wrap: wrap;
+}
+@media (min-width: 870px) and (max-width: 1020px) {
+  .portal .tools {
+    gap: 12px;
+  }
+  .portal .code {
+    width: 104px;
+    height: 104px;
+  }
+  .portal .linkpanel {
+    padding: 17px;
+  }
+}

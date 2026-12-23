@@ -20,7 +20,12 @@ namespace {
         public function whereIn($field,$values){$values=$values instanceof Rows?$values->all():$values;$this->tests[]=['and',fn($r)=>in_array($r->$field??null,$values,true)];return $this;}
         private function matches($row){$out=true;foreach($this->tests as [$op,$fn])$out=$op==='or'?($out||$fn($row)):($out&&$fn($row));return $out;}
         public function get(){return new Rows(array_values(array_filter($this->rows,fn($r)=>$this->matches($r))));}
-        public function pluck($field){return $this->get()->map(fn($r)=>$r->$field);}
+        public function pluck($field,$key=null){
+            if($key===null)return $this->get()->map(fn($r)=>$r->$field);
+            $values=[];
+            foreach($this->get() as $row)$values[$row->$key]=$row->$field;
+            return new Rows($values);
+        }
     }
     function app($class){return new $class;}
     $checks=0;
@@ -37,7 +42,8 @@ namespace App\Models {
     }
     #[\AllowDynamicProperties] final class ManagedServer extends Model {
         public static array $rows=[];
-        public static function find($id){foreach(self::$rows as $r)if($r->id===$id)return $r;return null;}
+        public static int $findCalls=0;
+        public static function find($id){self::$findCalls++;foreach(self::$rows as $r)if($r->id===$id)return $r;return null;}
     }
     #[\AllowDynamicProperties] final class ProxyServer extends Model {public static array $rows=[];}
     #[\AllowDynamicProperties] final class ServerTunnel extends Model {public static array $rows=[];}
@@ -120,7 +126,100 @@ namespace {
     $native->settings['enabled']=false;ServerTunnel::$rows=[$t,$native];check(Origin::required(ProxyServer::$rows[0]),'stopped native route does not relax another active identity route');
     $native->settings['enabled']=true;$native->settings['mappings']=[['public_port'=>9999,'target_port'=>9999]];
     check(Origin::required(ProxyServer::$rows[0]),'unrelated native route cannot relax this node port');
+    // Distinct managed hosts on one machine must not share destination matches.
+    $savedTunnels=ServerTunnel::$rows;
+    $extraHost=new ManagedServer(['id'=>45,'machine_id'=>15,'host'=>'192.0.2.45']);
+    ManagedServer::$rows[]=$extraHost;
+    $paired=clone $t;
+    $paired->foreign_server_id=45;
+    $paired->settings=['enabled'=>true,'source_identity_policy_version'=>3,'mappings'=>[
+        ['public_port'=>9000,'target_port'=>7798,'destinations'=>[['address'=>'192.0.2.45','port'=>7798]]],
+    ]];
+    $unrelated=clone $paired;
+    $unrelated->foreign_server_id=15;
+    $unrelated->settings=[...$paired->settings,'preserve_client_ip'=>false];
+    ServerTunnel::$rows=[$unrelated,$paired];
+    ManagedServer::$findCalls=0;
+    check(Origin::required(ProxyServer::$rows[0]),'each mapping uses its own managed host');
+    check(ManagedServer::$findCalls===0,'policy does not look up individual tunnel hosts');
+    check(Origin::policyPorts($paired,$paired->settings)===[7798],'port coverage uses destination host');
+    Origin::topology($paired,$paired->settings);
+    check(ManagedServer::$findCalls===2,'ports and topology each fetch the destination once');
+    $extraHost->host='192.0.2.46';
+    check(!Origin::required(ProxyServer::$rows[0]),'next policy evaluation sees changed hosts');
+    array_pop(ManagedServer::$rows);
+    ServerTunnel::$rows=$savedTunnels;
     $t->engine='wattunnel';$wat=Origin::upgrade($t,[...$base,'preserve_client_ip'=>false]);check($wat['source_identity'] && Origin::plan($t,$wat,'iran')===null,'WatTunnel behavior is independent of this opt-out');
     foreach(['false',0,1,[]] as $bad){$t->engine='backpack';$rejected=false;try{Origin::upgrade($t,[...$base,'preserve_client_ip'=>$bad]);}catch(\RuntimeException){$rejected=true;}check($rejected,'non-boolean internal opt-out is rejected');}
+    $t->engine='backpack';$t->kind='reverse';$t->transport='stealth';$t->orientation='normal';$t->settings=$base;
+    $tcp=[...$base,'accept_udp'=>false,'mappings'=>[$base['mappings'][0]]];
+    foreach(['stealth','quic','pck','kcp','naive','xhttp','reality'] as $carrier){
+        $t->transport=$carrier;
+        $chosen=Origin::upgrade($t,$tcp);
+        check($chosen['source_identity_mode']==='proxy-v2',"$carrier opts into the private header for managed TCP");
+        foreach(['iran','foreign'] as $side){
+            $plan=Origin::plan($t,$chosen,$side);
+            check($plan['mode']==='proxy-v2' && $plan['staged'] && $plan['tcp'] && !$plan['udp'],"$carrier $side stages the private TCP path");
+        }
+        $t->settings=$chosen;
+        check(Origin::plan($t,[...$chosen,'source_identity_mode'=>'origin'],'iran')['staged'],"$carrier fallback stages the adapter before activation");
+        $t->settings=$base;
+    }
+    foreach([
+        [...$tcp,'accept_udp'=>true],
+        [...$tcp,'connection_mode'=>'cdn'],
+        [...$tcp,'allowed_sources'=>['198.18.0.0/15']],
+        [...$tcp,'mappings'=>$base['mappings']],
+        [...$tcp,'preserve_client_ip'=>false],
+    ] as $fallback){
+        check(Origin::upgrade($t,$fallback)['source_identity_mode']==='origin','incompatible mapping stays on Origin');
+    }
+    $t->orientation='swapped';
+    check(Origin::upgrade($t,$tcp)['source_identity_mode']==='origin','swapped path retains Origin');
+    $t->orientation='normal';$t->transport='tcp';
+    check(Origin::upgrade($t,$tcp)['source_identity_mode']==='proxy-v2','ordinary TCP selects native PROXY');
+    $t->subnet=3000;
+    $t->orientation='swapped';
+    foreach(['tcp','tcpmux','stealth','pck','ws','wss','wsmux','wssmux','kcp','quic','udp'] as $carrier){
+        $t->transport=$carrier;$chosen=Origin::upgrade($t,$base);
+        $p=Origin::plan($t,$chosen,'foreign');
+        check($p['mode']==='routed' && $p['tcp'] && $p['udp'],"$carrier swapped uses routed TCP and UDP");
+    }
+    $t->kind='direct';
+    foreach(['xdi','sni','udp','quic','pck','gre','ip6gre','paqet'] as $carrier){
+        $t->transport=$carrier;
+        foreach(['normal','swapped'] as $orientation){
+            $t->orientation=$orientation;
+            $expected=$carrier==='paqet'||($orientation==='swapped'&&in_array($carrier,['pck','gre','ip6gre'],true))?'origin':'routed';
+            check(Origin::upgrade($t,$base)['source_identity_mode']===$expected,"$carrier direct $orientation selects $expected");
+        }
+    }
+    $t->engine='gre';$t->subnet=33000;
+    $gre=[...$base,'gre_key'=>123,'inner_iran'=>'10.226.0.1/30','protocol'=>'both','nat'=>'none'];
+    foreach(['gre','gretap','ip6gre','ip6gretap'] as $carrier){
+        $t->transport=$carrier;
+        $p=Origin::plan($t,Origin::upgrade($t,$gre),'iran');
+        check($p['mode']==='routed' && $p['routed']['foreign']==='10.226.0.2',"$carrier routes over the configured inner addresses");
+    }
+    foreach(['snat','masquerade'] as $nat){
+        check(Origin::upgrade($t,[...$gre,'nat'=>$nat])['source_identity_mode']==='origin',"$nat retains authenticated source metadata");
+    }
+    $t->engine='backpack';$t->kind='reverse';$t->transport='tcpmux';$t->orientation='normal';
+    $protected=Origin::upgrade($t,[...$tcp,'peer_host'=>'10.78.0.1','tunnel_port'=>9443]);
+    $selected=Origin::plan($t,$protected,'foreign');
+    check($selected['mode']==='proxy-v2' && !isset($selected['proxy_wireguard'])
+        && !$selected['udp'],'TCPMux does not require the WireGuard path');
+    $t->engine='gost';
+    $gost=[...$tcp,'version'=>'3.3.3','local_endpoint'=>'10.78.0.1','peer_host'=>'10.78.0.2','tunnel_port'=>9444];
+    foreach(['tcp','grpc'] as $transport) {
+        foreach (['tcp','both','udp'] as $protocol) {
+            $choice=Origin::upgrade($t,[...$gost,'protocol'=>$protocol,'transport'=>$transport]);
+            $p=Origin::plan($t,$choice,'iran');
+            check($p['mode']===($protocol==='udp'?'origin':'proxy-v2'),"GOST $transport $protocol chooses the matching identity path");
+            check($p['udp']===($protocol!=='tcp'),"GOST $transport $protocol keeps UDP support");
+        }
+    }
+    $ordinary=Origin::upgrade($t,[...$gost,'transport'=>'tcp','protocol'=>'tcp','peer_host'=>'203.0.113.20']);
+    check($ordinary['source_identity_mode']==='proxy-v2','GOST on a public peer selects native PROXY');
     echo "TUNNEL ORIGIN PLAN: $checks checks passed\n";
 }

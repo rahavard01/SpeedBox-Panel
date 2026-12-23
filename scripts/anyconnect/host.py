@@ -1,23 +1,13 @@
 #!/usr/bin/env python3
 """Host-side controller for owned SpeedBox ocserv instances and their local RADIUS policies."""
-import argparse
 import collections
 import contextlib
 import fcntl
-import grp
-import hashlib
-import ipaddress
-import json
 import os
 import pathlib
 import re
-import shutil
-import socket
 import sqlite3
-import ssl
-import subprocess
 import sys
-import tempfile
 import time
 
 BASE = pathlib.Path('/var/lib/speedbox-anyconnect')
@@ -33,7 +23,20 @@ def valid_username(value):
     return bool(value and value not in ('.', '..') and (LEGACY_USERNAME.fullmatch(value) or LOGIN_USERNAME.fullmatch(value)))
 HOSTNAME = re.compile(r'(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}')
 HASH = re.compile(r'\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}')
-NETWORKS = tuple(map(ipaddress.ip_network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+RADIUS_HOOK = __name__ == '__main__' and len(sys.argv) == 3 and sys.argv[1] in ('authenticate', 'accounting')
+if not RADIUS_HOOK:
+    import argparse
+    import grp
+    import hashlib
+    import ipaddress
+    import json
+    import shutil
+    import socket
+    import ssl
+    import subprocess
+    import tempfile
+
+    NETWORKS = tuple(map(ipaddress.ip_network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 
 
 def run(*argv, check=True, deadline=35):
@@ -50,6 +53,10 @@ def private_network(value, prefix):
     return net
 
 
+def client_network(value):
+    return private_network(value, 20 if value.endswith('/20') else 24)
+
+
 def validate(policy):
     if not 0 < policy['id'] < 10**9 or not re.fullmatch(r'[a-f0-9-]{36}', policy['owner']):
         raise ValueError('Invalid instance identity')
@@ -57,13 +64,13 @@ def validate(policy):
         raise ValueError('Invalid endpoint domain')
     if any(not 1 <= policy[key] <= 65535 for key in ('listen_port', 'endpoint_port')):
         raise ValueError('Invalid listener port')
-    private_network(policy['network'], 24)
+    client_network(policy['network'])
     if not 1280 <= policy['mtu'] <= 1500 or not 1 <= len(policy['dns']) <= 3:
         raise ValueError('Invalid MTU or DNS list')
     for dns in policy['dns']:
         ipaddress.IPv4Address(dns)
     if policy['tunneled']:
-        if private_network(policy['link_network'], 30).overlaps(private_network(policy['network'], 24)):
+        if private_network(policy['link_network'], 30).overlaps(client_network(policy['network'])):
             raise ValueError('VPN and tunnel networks overlap')
     if 'side' not in policy and not re.fullmatch(r'[a-f0-9]{64}', policy['radius_secret']):
         raise ValueError('Invalid RADIUS secret')
@@ -147,6 +154,21 @@ def initialize_db(policy, group):
             CREATE INDEX IF NOT EXISTS sessions_by_account ON sessions(id);
             CREATE TABLE IF NOT EXISTS names (username TEXT PRIMARY KEY, id INTEGER NOT NULL);
         """)
+        if policy['network'].endswith('/20'):
+            # Backfill exactly once under the same writer lock as trigger installation.
+            # Keep the per-session maxima as the source of truth across retries/moves.
+            db.execute('BEGIN IMMEDIATE')
+            if not has_totals(db):
+                db.execute('CREATE TABLE usage_totals (id INTEGER PRIMARY KEY, uploaded INTEGER, downloaded INTEGER)')
+                db.execute('INSERT INTO usage_totals SELECT id,SUM(uploaded),SUM(downloaded) FROM sessions GROUP BY id')
+                db.execute("""CREATE TRIGGER usage_new AFTER INSERT ON sessions BEGIN
+                    INSERT INTO usage_totals VALUES(NEW.id, NEW.uploaded, NEW.downloaded)
+                    ON CONFLICT(id) DO UPDATE SET uploaded=uploaded+NEW.uploaded, downloaded=downloaded+NEW.downloaded;
+                END""")
+                db.execute("""CREATE TRIGGER usage_delta AFTER UPDATE ON sessions BEGIN
+                    UPDATE usage_totals SET uploaded=uploaded+(NEW.uploaded-OLD.uploaded),
+                        downloaded=downloaded+(NEW.downloaded-OLD.downloaded) WHERE id=NEW.id;
+                END""")
     os.chown(path, -1, group)
     path.chmod(0o660)
 
@@ -158,9 +180,18 @@ def validate_account(account):
         'id', 'uploaded', 'downloaded', 'quota', 'connections', 'speed'
     )):
         raise ValueError('Invalid account policy')
+    if 'speed_kbps' in account and (type(account['speed_kbps']) is not int or
+            not 0 < account['speed_kbps'] <= account['speed'] * 1000):
+        raise ValueError('Invalid country rate')
+
+
+def has_totals(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_totals'").fetchone() is not None
 
 
 def totals(db, account_id):
+    if has_totals(db):
+        return db.execute('SELECT uploaded,downloaded FROM usage_totals WHERE id=?', (account_id,)).fetchone() or (0, 0)
     return db.execute(
         'SELECT COALESCE(SUM(uploaded), 0), COALESCE(SUM(downloaded), 0) FROM sessions WHERE id = ?',
         (account_id,),
@@ -169,7 +200,7 @@ def totals(db, account_id):
 
 def allowed(account, counts, now):
     unseen = max(0, counts[0] - account['uploaded']) + max(0, counts[1] - account['downloaded'])
-    return not account['banned'] and (account['expires'] is None or account['expires'] > now) \
+    return not account['banned'] and (account['expires'] in (None, 0) or account['expires'] > now) \
         and account['used'] + unseen < account['quota']
 
 
@@ -180,44 +211,92 @@ def update_accounts(policy, accounts):
     for account in accounts:
         validate_account(account)
     names = {account['username']: account['id'] for account in accounts}
+    by_id = {a['id']: a for a in accounts}
+    if len(names) != len(accounts) or len(by_id) != len(accounts):
+        raise ValueError('Duplicate AnyConnect identity')
     for account in accounts:
         login = account.get('login', account['username'])
         if names.setdefault(login, account['id']) != account['id']:
             raise ValueError('Conflicting AnyConnect login names')
-    disconnect = set()
+    # Keep historical names for late accounting packets. Only rewrite changed rows.
     with sqlite(store(policy)) as db:
-        db.execute('CREATE TABLE IF NOT EXISTS logins (username TEXT PRIMARY KEY, id INTEGER NOT NULL)')
         existing = {row['id']: row for row in db.execute('SELECT * FROM accounts')}
+        has_logins = db.execute("SELECT 1 FROM sqlite_master WHERE name='logins'").fetchone()
         previous_names = active_names(db)
-        db.execute('DELETE FROM accounts')
-        db.execute('DELETE FROM logins')
-        db.executemany('INSERT INTO accounts VALUES(:id,:username,:hash,:uploaded,:downloaded,:quota,:used,:expires,:banned,:connections,:speed)', accounts)
-        db.executemany('INSERT INTO logins VALUES(?,?)', names.items())
-        db.executemany('INSERT INTO names VALUES(?,?) ON CONFLICT(username) DO UPDATE SET id=excluded.id', names.items())
+        db.execute('CREATE TABLE IF NOT EXISTS logins (username TEXT PRIMARY KEY, id INTEGER NOT NULL)')
+        changed = [a for key, a in by_id.items() if key not in existing
+                   or any(existing[key][field] != a[field] for field in existing[key].keys())]
+        # Remove changed identities before inserting them so that name swaps are atomic.
+        removed = (existing.keys() - by_id.keys()) | {a['id'] for a in changed if a['id'] in existing}
+        db.executemany('DELETE FROM accounts WHERE id=?', ((key,) for key in removed))
+        db.executemany('INSERT INTO accounts VALUES(:id,:username,:hash,:uploaded,:downloaded,:quota,:used,:expires,:banned,:connections,:speed)', changed)
+        db.executemany('DELETE FROM logins WHERE username=?', ((n,) for n in previous_names.keys() - names.keys()))
+        aliases = [(n, key) for n, key in names.items() if not has_logins or previous_names.get(n) != key]
+        db.executemany('INSERT OR REPLACE INTO logins VALUES(?,?)', aliases)
+        db.executemany('INSERT OR REPLACE INTO names VALUES(?,?)', aliases)
+    # Keep the native ocserv profile at the purchased ceiling. Redistributing
+    # that ceiling is not a credential or plan edit and must not kick workers.
+    shares = {str(a['id']): a['speed_kbps'] for a in accounts if 'speed_kbps' in a}
+    rates_file = root / 'country-rates.json'
+    if shares:
+        save(rates_file, json.dumps(shares, sort_keys=True))
+    else:
+        rates_file.unlink(missing_ok=True)
+    refresh = {a['id'] for a in changed if a['id'] in existing and
+               any(existing[a['id']][field] != a[field] for field in ('username', 'hash', 'speed'))}
+    present = {path.name: path for path in profiles.iterdir()}
+    marker = root / 'profile-state'
+    digest = hashlib.sha256(json.dumps(sorted((a['username'], a.get('login', a['username']),
+                                                a['speed'], a['connections']) for a in accounts)).encode()).hexdigest()
+    # Reconcile external edits periodically even if the panel policy did not change.
+    current = marker.is_file() and marker.stat().st_mtime > time.time() - 3600 and marker.read_text() == digest
+    if not current:
+        marker.unlink(missing_ok=True)
     for account in accounts:
         username = account['username']
         login = account.get('login', username)
+        if current and username in present and login in present:
+            continue
         data = f'max-same-clients = {account["connections"]}\n'
         if account['speed']:
             speed = account['speed'] * 125000
             data += f'rx-data-per-sec = {speed}\ntx-data-per-sec = {speed}\n'
-        old = existing.get(account['id'])
-        changed = save(profiles / username, data)
+        save(profiles / username, data)
         if login != username:
             save(profiles / login, data)
-        if old and (changed or old['username'] != username or old['hash'] != account['hash']):
-            disconnect.update(name for name, owner in previous_names.items() if owner == account['id'])
-    for path in profiles.iterdir():
+    for path in present.values():
         if path.name not in names and (valid_username(path.name) or path.name.startswith('.speedbox-')):
             path.unlink()
-    disconnect.update(name for name, owner in previous_names.items() if names.get(name) != owner)
-    return disconnect
+    if not current:
+        save(marker, digest)
+    return {name for name, owner in previous_names.items() if names.get(name) != owner or owner in refresh}
 
 
-def active_names(db):
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='logins'").fetchone():
-        return dict(db.execute('SELECT username,id FROM logins'))
-    return dict(db.execute('SELECT username,id FROM accounts'))
+def active_names(db, sessions=None):
+    if sessions is not None and not sessions:
+        return {}
+    table = 'logins' if db.execute("SELECT 1 FROM sqlite_master WHERE name='logins'").fetchone() else 'accounts'
+    if sessions is None:
+        return dict(db.execute(f'SELECT username,id FROM {table}'))
+    return dict(selected(db, f'SELECT username,id FROM {table} WHERE username IN', sessions))
+
+
+def selected(db, sql, values, suffix=''):
+    # Compatible with sqlite builds limited to 999 bind variables.
+    keys = tuple(values)
+    for start in range(0, len(keys), 500):
+        batch = keys[start:start + 500]
+        marks = ','.join('?' for _ in batch)
+        yield from db.execute(f'{sql} ({marks}) {suffix}', batch)
+
+
+def usage(db, keys=None):
+    cached = has_totals(db)
+    sql = ('SELECT id,uploaded,downloaded FROM usage_totals' if cached
+           else 'SELECT id,SUM(uploaded),SUM(downloaded) FROM sessions')
+    suffix = '' if cached else ' GROUP BY id'
+    rows = db.execute(sql + suffix) if keys is None else selected(db, sql+' WHERE id IN', keys, suffix)
+    return {row[0]: (row[1],row[2]) for row in rows}
 
 
 def radius_request(instance, action, env):
@@ -226,6 +305,7 @@ def radius_request(instance, action, env):
         return 1 if action == 'authenticate' else 0
     with sqlite(store({'id': instance})) as db:
         if action == 'authenticate':
+            db.execute('BEGIN')
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='logins'").fetchone():
                 row = db.execute('SELECT a.* FROM logins l JOIN accounts a ON a.id=l.id WHERE l.username=?', (username,)).fetchone()
             else:
@@ -238,16 +318,22 @@ def radius_request(instance, action, env):
         session_id = env.get('Acct-Session-Id', '')
         if not session_id or len(session_id) > 200:
             return 0
-        current = db.execute('SELECT id FROM sessions WHERE session = ?', (session_id,)).fetchone()
+        current = db.execute('SELECT id,uploaded,downloaded FROM sessions WHERE session = ?', (session_id,)).fetchone()
         owner = current or db.execute('SELECT id FROM names WHERE username = ?', (username,)).fetchone()
         if owner:
             def counter(prefix):
                 return int(env.get(prefix + '-Octets', '0')) + int(env.get(prefix + '-Gigawords', '0')) * 2**32
+            up, down = counter('Acct-Input'), counter('Acct-Output')
+            if up < 0 or down < 0:
+                return 2
+            if current and up <= current['uploaded'] and down <= current['downloaded']:
+                return 0
             db.execute("""
                 INSERT INTO sessions VALUES (?, ?, ?, ?)
                 ON CONFLICT(session) DO UPDATE SET uploaded=MAX(uploaded,excluded.uploaded),
                   downloaded=MAX(downloaded,excluded.downloaded)
-            """, (session_id, owner['id'], counter('Acct-Input'), counter('Acct-Output')))
+                WHERE excluded.uploaded>uploaded OR excluded.downloaded>downloaded
+            """, (session_id, owner['id'], up, down))
     return 0
 
 
@@ -255,14 +341,62 @@ def occtl(policy, *args, check=True):
     return run('occtl', '--socket-file', f'/run/{unit(policy, "vpn")}/occtl.sock', *args, check=check)
 
 
-def online(policy):
-    result = json.loads(occtl(policy, '--json', 'show', 'users') or '[]')
+class Sessions(collections.Counter):
+    """Keep the original name counts for reporting and exact worker identities for trimming."""
+    def __init__(self):
+        super().__init__()
+        self.workers = []
+        self.devices = {}
+
+
+def number(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 12:
+        value = int(value)
+    return value if type(value) is int and value > 0 else None
+
+
+def connected_at(row):
+    if 'raw_connected_at' in row:
+        return number(row['raw_connected_at'])
+    # occtl 1.1.x only supplies the server-local date, to minute precision.
+    try:
+        return int(time.mktime(time.strptime(row.get('Connected at', ''), '%Y-%m-%d %H:%M')))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def online(policy, *, details=True):
+    result = json.loads(occtl(policy, '--json', 'show', 'users'))
     if not isinstance(result, list):
         raise RuntimeError('Unexpected occtl session response')
-    return collections.Counter(
-        row.get('Username') for row in result
-        if isinstance(row, dict) and row.get('State') == 'connected'
-    )
+    sessions = Sessions()
+    seen = set()
+    for row in result:
+        if not isinstance(row, dict) or not row.get('State'):
+            raise RuntimeError('Incomplete occtl session response')
+        if row['State'] != 'connected':
+            continue
+        name = row.get('Username')
+        if not isinstance(name, str) or not name:
+            raise RuntimeError('Missing occtl username')
+        sessions[name] += 1
+        if not details:
+            continue
+        dev = row.get('Device')
+        if (isinstance(dev, str) and len(dev) <= 15 and
+                re.fullmatch(r'acv' + str(policy['id']) + r'[0-9]+', dev)):
+            sessions.devices[dev] = name
+        pid = number(row.get('ID'))
+        since = connected_at(row)
+        if pid and pid < 2**31 and since:
+            if pid in seen:
+                raise RuntimeError('Duplicate occtl session ID')
+            seen.add(pid)
+            # Never persist or send a session identifier to the panel.
+            token = row.get('Full session')
+            tag = hashlib.sha256(token.encode()).digest() if isinstance(token, str) and token else None
+            sessions.workers.append((since, pid, name, tag))
+    return sessions
 
 
 def account_sessions(sessions, names):
@@ -273,27 +407,164 @@ def account_sessions(sessions, names):
     return counts
 
 
-def enforce(policy, force_disconnect=()):
-    sessions = online(policy)
-    with sqlite(store(policy)) as db:
-        accounts = {row['id']: row for row in db.execute('SELECT * FROM accounts')}
-        names = active_names(db)
-        counts = account_sessions(sessions, names)
-        now = int(time.time())
-        consumption = {id: totals(db, id) for id in accounts}
-        for username in sessions:
-            if not valid_username(username):
+def excess(sessions, names, limits):
+    grouped = collections.defaultdict(list)
+    for row in sessions.workers:
+        key = names.get(row[2])
+        if key in limits:
+            grouped[key].append(row)
+    counts = account_sessions(sessions, names)
+    victims = set()
+    for key, rows in grouped.items():
+        if len(rows) != counts[key]:
+            continue  # Incomplete IDs must never result in a username-wide disconnect.
+        tags = [r[3] for r in rows if r[3]]
+        if len(tags) != len(set(tags)):
+            continue  # ocserv is replacing a worker for the same roaming session.
+        # occtl traverses newest first. Reverse before stable sorting for equal timestamps.
+        victims.update(sorted(reversed(rows), key=lambda row: row[0])[limits[key]:])
+    return victims
+
+
+@contextlib.contextmanager
+def policy_lock(root, *, timer=False):
+    # Separate from control.lock: ACME/SSH operations must not suspend local limits.
+    with (root / 'accounts.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if timer else 0))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def reconcile_rates(policy, sessions, names, accounts, revoked):
+    # ocserv creates one private TUN per client. Batch both directions on
+    # these devices only. Reused names get a new interface index.
+    root = folder(policy['id'])
+    policy_file = root / 'country-rates.json'
+    applied_file = root / 'country-tc.json'
+    if not policy_file.exists() and not applied_file.exists():
+        return
+    shares = json.loads(policy_file.read_text()) if policy_file.exists() else {}
+    # A host reboot clears kernel filters but can reuse both the interface
+    # name and its index. A stale journal must not suppress the first batch.
+    boot = pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    journal = json.loads(applied_file.read_text()) if applied_file.exists() else {}
+    previous = journal.get('devices', {}) if journal.get('boot') == boot else {}
+    grouped = collections.defaultdict(list)
+    for dev, name in sessions.devices.items():
+        uid = names.get(name)
+        if name not in revoked and uid in accounts:
+            grouped[uid].append(dev)
+    # Missing device metadata must never result in unrestricted sharing
+    # being reported as successfully applied.
+    counts = account_sessions({k:v for k,v in sessions.items() if k not in revoked}, names)
+    for uid, count in counts.items():
+        if str(uid) in shares and len(grouped.get(uid, ())) != count:
+            raise RuntimeError('Missing AnyConnect tunnel device for rate enforcement')
+    network = client_network(policy['network'])
+    target = {}
+    commands = []
+    for uid, devices in grouped.items():
+        share = shares.get(str(uid))
+        if share is None and not any(dev in previous for dev in devices):
+            continue
+        ceiling = accounts[uid]['speed'] * 1000000
+        rate, extra = divmod(share * 1000, len(devices)) if share else (ceiling, 0)
+        for i, dev in enumerate(sorted(devices)):
+            bps = rate + (i < extra)
+            old = previous.get(dev)
+            if bps == ceiling and not old:
                 continue
-            account = accounts.get(names.get(username))
-            if (not account or username in force_disconnect or not allowed(account, consumption[account['id']], now)
-                    or (account['connections'] > 0 and counts[account['id']] > account['connections'])):
-                occtl(policy, 'disconnect', 'user', username, check=False)
-                sessions[username] = 0
+            try:
+                index = socket.if_nametoindex(dev)
+            except OSError:  # The client left after the occtl snapshot.
+                continue
+            if old and old[0] != index:
+                old = None
+            if bps == ceiling and not old:
+                continue
+            # Keep a pass-through filter on a formerly shared tunnel until
+            # ocserv tears it down. No global qdisc or host interface changes.
+            target[dev] = [index, bps]
+            if target[dev] == old:
+                continue
+            if not old or old[1] < 0:
+                commands.append(f'qdisc replace dev {dev} clsact')
+            burst = max(4096, bps // 400)
+            for hook, direction in (('ingress', 'src'), ('egress', 'dst')):
+                action = (f'police rate {bps}bit burst {burst} conform-exceed drop'
+                          if bps and bps < ceiling else 'pass')
+                commands.append(f'filter replace dev {dev} {hook} protocol ip pref 47111 '
+                                f'handle 1 flower {direction}_ip {network} action {action}')
+    if commands:
+        # If a batch fails partway through, force every affected filter to
+        # reconcile on the next run, even if the requested rate changes back.
+        pending = {dev: [state[0], -1] for dev, state in target.items()}
+        save(applied_file, json.dumps({'boot': boot, 'devices': pending}))
+        subprocess.run(['tc', '-force', '-batch', '-'], input='\n'.join(commands) + '\n',
+                       text=True, check=True, capture_output=True, timeout=15)
+    if not target:
+        applied_file.unlink(missing_ok=True)
+    elif commands or target != previous:
+        save(applied_file, json.dumps({'boot': boot, 'devices': target}))
+
+
+def enforce(policy, force_disconnect=(), *, report=True):
+    sessions = online(policy)
+    if not report and not sessions:
+        (folder(policy['id']) / 'country-tc.json').unlink(missing_ok=True)
+        return
+    with sqlite(store(policy)) as db:
+        if report:
+            accounts = {row['id']: row for row in db.execute('SELECT * FROM accounts')}
+            names = active_names(db)
+            consumption = usage(db)
+            retired = set(policy.get('retired_ids', [])) - accounts.keys()
+            historical = dict(selected(db, 'SELECT username,id FROM names WHERE username IN', sessions)) if retired else {}
+        else:
+            names = active_names(db, sessions)
+            keys = set(names.values())
+            accounts = {row['id']: row for row in selected(db, 'SELECT * FROM accounts WHERE id IN', keys)}
+            consumption = usage(db, keys)
+    now = int(time.time())
+    counts = account_sessions(sessions, names)
+    revoke, limits = set(), {}
+    for username in sessions:
+        if not valid_username(username):
+            continue
+        key = names.get(username)
+        account = accounts.get(key)
+        if not account or username in force_disconnect or not allowed(account, consumption.get(key, (0, 0)), now):
+            revoke.add(username)
+        elif 0 < account['connections'] < counts[key]:
+            limits[key] = account['connections']
+    # Hard revocations take precedence. A removed alias may itself be the surplus.
+    for name in revoke:
+        limits.pop(names.get(name), None)
+        occtl(policy, 'disconnect', 'user', name, check=False)
+    candidates = set()
+    if limits:
+        candidates = excess(sessions, names, limits)
+        if candidates:
+            # Re-evaluate the limit as well as ID, account, start time and session on a fresh snapshot.
+            sessions = online(policy)
+            for _, pid, _, _ in candidates & excess(sessions, names, limits):
+                occtl(policy, 'disconnect', 'id', str(pid), check=False)
+    if not report:
+        reconcile_rates(policy, sessions, names, accounts, revoke)
+    if report:
+        if revoke or candidates:
+            sessions = online(policy)
         counts = account_sessions(sessions, names)
-        return {
-            id: dict(zip(('uploaded', 'downloaded', 'online'), (*consumption[id], counts[id])))
-            for id in accounts
-        }
+        data = {key: dict(zip(('uploaded', 'downloaded', 'online'), (*consumption.get(key, (0, 0)), counts[key])))
+                for key in accounts}
+        remaining = account_sessions(sessions, historical)
+        for key in retired:
+            up, down = consumption.get(key, (0, 0))
+            data[key] = dict(uploaded=up, downloaded=down, online=remaining[key], detached=not remaining[key])
+        return data
 
 
 def install_packages(packages):
@@ -344,19 +615,20 @@ def write_radius(policy, root, group):
         if not link.is_symlink():
             link.symlink_to('../mods-available/' + module)
             changed = True
+    interpreter = '/usr/bin/python3 -I -S' if policy['network'].endswith('/20') else '/usr/bin/python3'
     modules = f"""
 exec sb_auth {{
     wait = yes
     input_pairs = control
     output_pairs = control
     shell_escape = no
-    program = "/usr/bin/python3 {SELF} authenticate {policy['id']}"
+    program = "{interpreter} {SELF} authenticate {policy['id']}"
 }}
 exec sb_accounting {{
     wait = yes
     input_pairs = request
     shell_escape = no
-    program = "/usr/bin/python3 {SELF} accounting {policy['id']}"
+    program = "{interpreter} {SELF} accounting {policy['id']}"
 }}
 """
     changed |= save(radius_root / 'mods-enabled' / 'speedbox', modules, 0o640, group)
@@ -476,6 +748,8 @@ def issue_acme(domain, cache, config):
     mode = config['mode']
     cache.mkdir(mode=0o700, exist_ok=True)
     request = {'state_dir': str(cache), 'domain': domain, 'cert_mode': mode, 'email': config['email']}
+    if 'key_type' in config:
+        request['key_type'] = config['key_type']
     if mode == 'dns':
         request.update(dns_provider=config['dns_provider'], dns_env=config['dns_env'])
         lock = contextlib.nullcontext()
@@ -510,6 +784,8 @@ def prepare_certificate(policy, root, config):
     previous_target = previous.readlink() if previous.is_symlink() else None
     if mode == 'existing':
         target = LE_CERTIFICATES / domain
+        if not (target / 'fullchain.pem').is_file() and previous_target and previous_target.parent == root / 'certificate-material':
+            target = previous_target
         validate_certificate(target / 'fullchain.pem', target / 'privkey.pem', domain)
     else:
         if mode in ('dns', 'http'):
@@ -569,7 +845,7 @@ def wire_addresses(policy):
 
 def vpn_config(policy, root):
     cert, key = certificate(policy, root)
-    net = private_network(policy['network'], 24)
+    net = client_network(policy['network'])
     options = {
         'listen-host': wire_addresses(policy)[1] if policy['tunneled'] else '0.0.0.0',
         'tcp-port': policy['listen_port'], 'udp-port': policy['listen_port'],
@@ -580,7 +856,7 @@ def vpn_config(policy, root):
         'device': f'acv{policy["id"]}', 'ipv4-network': net.network_address, 'ipv4-netmask': net.netmask,
         'route': 'default', 'default-domain': policy['endpoint'], 'mtu': policy['mtu'],
         'config-per-user': root / 'users', 'stats-report-time': 15,
-        'max-clients': 240, 'max-same-clients': 0, 'auth-timeout': 40,
+        'max-clients': 4000 if net.prefixlen == 20 else 240, 'max-same-clients': 0, 'auth-timeout': 40,
         'cookie-timeout': 120, 'keepalive': 30, 'dpd': 40, 'mobile-dpd': 60,
         'rekey-time': 86400, 'rekey-method': 'ssl',
         'auth': f'"radius[config={root}/radiusclient.conf]"',
@@ -637,10 +913,23 @@ def check_network(network, owned_interfaces):
             raise RuntimeError(f'شبکهٔ {network} با مسیر موجود سرور ({candidate}) تداخل دارد.')
 
 
-def install_vpn(policy, root, accounts):
+def restore_accounting_baseline(policy, accounts):
+    with sqlite(store(policy)) as db:
+        db.execute('BEGIN IMMEDIATE')
+        consumed = usage(db)
+        for account in accounts:
+            key = account['id']
+            used = consumed.get(key, (0, 0))
+            if account['uploaded'] > used[0] or account['downloaded'] > used[1]:
+                db.execute('''INSERT INTO sessions VALUES (?, ?, ?, ?)
+                    ON CONFLICT(session) DO UPDATE SET uploaded=uploaded+excluded.uploaded, downloaded=downloaded+excluded.downloaded''',
+                    (f'speedbox-migration-{key}', key, max(0, account['uploaded']-used[0]), max(0, account['downloaded']-used[1])))
+
+
+def install_vpn(policy, root, accounts, start=True):
     installed_ocserv = bool(shutil.which('ocserv'))
     install_packages({'ocserv': 'ocserv', 'freeradius': 'freeradius', 'iptables': 'iptables',
-                      'ip': 'iproute2', 'openssl': 'openssl'})
+                      'ip': 'iproute2', 'tc': 'iproute2', 'openssl': 'openssl'})
     if not installed_ocserv:
         run('systemctl', 'disable', '--now', 'ocserv.service')
     vpn_name = unit(policy, 'vpn')
@@ -648,22 +937,26 @@ def install_vpn(policy, root, accounts):
     own_pids = {pid} if pid.isdecimal() and pid != '0' else set()
     check_port(policy['listen_port'], 'tu', own_pids)
     if not own_pids:
-        check_network(private_network(policy['network'], 24), re.compile(r'(?!)'))
+        check_network(client_network(policy['network']), re.compile(r'(?!)'))
     radius_group = grp.getgrnam('freerad').gr_gid
     os.chown(BASE, -1, radius_group)
     BASE.chmod(0o750)
     os.chown(root, -1, radius_group)
     root.chmod(0o750)
     initialize_db(policy, radius_group)
-    update_accounts(policy, accounts)
+    with policy_lock(root):
+        revoked = update_accounts(policy, accounts)
+        restore_accounting_baseline(policy, accounts)
     radius_name = unit(policy, 'radius')
+    # A wide listener needs room for workers and descriptors. Leave /24 units unchanged.
+    resources = 'LimitNOFILE=65536\nTasksMax=16384\n' if policy['network'].endswith('/20') else ''
     radius_changed = write_radius(policy, root, radius_group)
     radius_changed |= write_unit(radius_name, f"""[Unit]
 Description=SpeedBox AnyConnect local RADIUS {policy['id']}
 After=network.target
 [Service]
 Type=simple
-RuntimeDirectory={radius_name}
+{resources}RuntimeDirectory={radius_name}
 ExecStart=/usr/sbin/freeradius -f -d {root}/radius
 Restart=on-failure
 [Install]
@@ -676,7 +969,7 @@ After=network-online.target {radius_name}.service
 Requires={radius_name}.service
 [Service]
 Type=simple
-RuntimeDirectory={vpn_name}
+{resources}RuntimeDirectory={vpn_name}
 ExecStartPre=/usr/bin/python3 {SELF} firewall {policy['id']} start
 ExecStart=/usr/sbin/ocserv -f -c {root}/ocserv.conf
 ExecStopPost=/usr/bin/python3 {SELF} firewall {policy['id']} stop
@@ -709,6 +1002,8 @@ WantedBy=timers.target
         raise RuntimeError('FreeRADIUS configuration: ' + details.strip()[-1300:])
     save(root / 'vpn-policy.json', json.dumps(policy))
     run('systemctl', 'daemon-reload')
+    if not start:
+        return
     if radius_changed:
         run('systemctl', 'restart', radius_name)
     if vpn_changed:
@@ -716,7 +1011,11 @@ WantedBy=timers.target
     run('systemctl', 'enable', '--now', radius_name, vpn_name, f'{enforcement}.timer')
     for _ in range(15):
         if pathlib.Path(f'/run/{vpn_name}/occtl.sock').exists():
-            online(policy)
+            if revoked and own_pids and not vpn_changed and not radius_changed:
+                with policy_lock(root):
+                    enforce(policy, revoked, report=False)
+            else:
+                online(policy)
             return
         time.sleep(1)
     raise RuntimeError('AnyConnect daemon did not become ready')
@@ -735,7 +1034,7 @@ def stop_vpn(policy, root, remove):
         run('systemctl', 'daemon-reload')
         for name in ('radius', 'users', 'accounting', 'radiusclient.conf', 'radius-servers',
                      'radius-ports.json', 'ocserv.conf', 'vpn-policy.json', 'vpn-owner',
-                     'certificate-current', 'certificate-acme', 'certificate-acme-http', 'certificate-material'):
+                     'certificate-current', 'certificate-acme', 'certificate-acme-http', 'certificate-material', 'accounts.lock', 'profile-state', 'country-rates.json', 'country-tc.json'):
             path = root / name
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
@@ -836,8 +1135,22 @@ AllowedIPs = {peer}/32
 
 def control(request):
     policy = request['policy']
-    validate(policy)
     action = request['action']
+    if action == 'service_certificate':
+        owner, domain, config = policy['owner'], policy['endpoint'], policy['certificate']
+        if (not re.fullmatch(r'(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})', owner)
+                or not HOSTNAME.fullmatch(domain) or len(domain) > 253 or config['mode'] not in ('dns', 'http')):
+            raise ValueError('تنظیمات سرویس برای صدور گواهی معتبر نیست.')
+        BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cache = pathlib.Path('/var/lib/speedbox-service-certificates') / owner / domain / config['mode']
+        cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cache.parent.parent.chmod(0o700)
+        cache.parent.parent.parent.chmod(0o700)
+        with (cache.parent / 'lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            cert, key = issue_acme(domain, cache, config)
+        return {'cert_content': cert, 'key_content': key}
+    validate(policy)
     if action == 'issue_http_certificate':
         if not policy['tunneled'] or policy.get('side') != 'iran' or policy['certificate']['mode'] != 'http':
             raise ValueError('سرور ورودی برای صدور گواهی HTTP-01 معتبر نیست.')
@@ -857,13 +1170,30 @@ def control(request):
                         shutil.rmtree(cache)
                     (root / 'http-certificate-owner').unlink()
         return {}
-    with owned(policy, 'vpn', create=action in ('install', 'prepare_certificate')) as root:
+    with owned(policy, 'vpn', create=action in ('install', 'prepare_certificate', 'move_prepare')) as root:
         if action in ('stop', 'remove'):
             stop_vpn(policy, root, action == 'remove')
             return {}
         if not root:
             raise RuntimeError('AnyConnect instance is not installed')
-        if action == 'prepare_certificate':
+        if action == 'move_certificate':
+            cert, key = certificate(policy, root)
+            return {'cert_content': cert.read_text(), 'key_content': key.read_text()}
+        if action == 'move_export':
+            if not store(policy).is_file():
+                raise RuntimeError('AnyConnect accounting database is missing')
+            stop_vpn(policy, root, False)
+            with sqlite(store(policy)) as db:
+                consumed = usage(db)
+                ids = {row[0] for row in db.execute('SELECT id FROM accounts')}
+                data = {key: dict(uploaded=consumed.get(key, (0,0))[0], downloaded=consumed.get(key, (0,0))[1], online=0)
+                        for key in ids.union(policy.get('retired_ids', []))}
+            return {'accounts': data}
+        if action == 'move_prepare':
+            if run('systemctl', 'is-active', unit(policy, 'vpn'), check=False) in ('active', 'activating', 'deactivating'):
+                raise RuntimeError('AnyConnect target is still running')
+            install_vpn(policy, root, request['accounts'], start=False)
+        elif action == 'prepare_certificate':
             try:
                 install_packages({'openssl': 'openssl'})
                 prepare_certificate(policy, root, policy['certificate'])
@@ -875,20 +1205,29 @@ def control(request):
             if vpn_config(policy, root) != (root / 'ocserv.conf').read_text():
                 install_vpn(policy, root, request['accounts'])
             else:
-                enforce(policy, update_accounts(policy, request['accounts']))
+                with policy_lock(root):
+                    enforce(policy, update_accounts(policy, request['accounts']), report=False)
         elif action == 'report':
-            return {'accounts': enforce(policy)}
+            with policy_lock(root):
+                return {'accounts': enforce(policy)}
         elif action == 'report_online':
+            sessions = online(policy, details=False)
             with sqlite(store(policy)) as db:
-                return {'online': account_sessions(online(policy), active_names(db))}
+                return {'online': account_sessions(sessions, active_names(db, sessions))}
         else:
             raise ValueError('Unknown AnyConnect action')
     return {}
 
 
 def main():
+    if RADIUS_HOOK:
+        try:
+            instance = int(sys.argv[2])
+            return radius_request(instance, sys.argv[1], os.environ) if instance > 0 else 1
+        except (OSError, ValueError, OverflowError, sqlite3.Error):
+            return 2
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', nargs='?', choices=['authenticate', 'accounting', 'firewall', 'link-firewall', 'enforce'])
+    parser.add_argument('action', nargs='?', choices=['firewall', 'link-firewall', 'enforce'])
     parser.add_argument('instance', nargs='?', type=int)
     parser.add_argument('phase', nargs='?', choices=['start', 'stop'])
     args = parser.parse_args()
@@ -900,11 +1239,6 @@ def main():
         return 0
     if not args.instance or args.instance <= 0:
         return 1
-    if args.action in ('authenticate', 'accounting'):
-        try:
-            return radius_request(args.instance, args.action, os.environ)
-        except (OSError, ValueError, sqlite3.Error):
-            return 2
     root = folder(args.instance)
     if args.action == 'link-firewall':
         policy = json.loads((root / 'link-policy.json').read_text())
@@ -914,7 +1248,9 @@ def main():
     else:
         policy = json.loads((root / 'vpn-policy.json').read_text())
         if args.action == 'enforce':
-            enforce(policy)
+            with policy_lock(root, timer=True) as acquired:
+                if acquired:
+                    enforce(policy, report=False)
         else:
             if args.phase == 'start':
                 run('sysctl', '-w', 'net.ipv4.ip_forward=1')

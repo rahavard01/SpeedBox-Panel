@@ -835,3 +835,24 @@ func (x *Xray) SetConnectionAdmission(fn admission.AcquireFunc) {
 		x.limitDispatcher.SetConnectionAdmission(fn)
 	}
 }
+
+// RawUsage observes counters under the same lock as aggregateStats, without resetting them.
+func (x *Xray) RawUsage(uid int) (int64, bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if !x.running.Load() || x.instance == nil {
+		return 0, false
+	}
+	mgr, ok := x.instance.GetFeature(stats.ManagerType()).(stats.Manager)
+	if !ok {
+		return 0, false
+	}
+	cum := x.cumTraffic[uid]
+	total := cum[0] + cum[1]
+	for _, dir := range []string{"uplink", "downlink"} {
+		if c := mgr.GetCounter(fmt.Sprintf("user>>>%s>>>traffic>>>%s", userEmail(uid), dir)); c != nil {
+			total += c.Value()
+		}
+	}
+	return total, true
+}

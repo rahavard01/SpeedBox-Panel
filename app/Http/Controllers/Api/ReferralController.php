@@ -634,6 +634,14 @@ class ReferralController extends Controller
             ], 500);
         }
 
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('partner_campaigns')) {
+                \App\Services\Growth\PartnerCampaigns::enroll((int) $ref->id);
+            }
+        } catch (\Throwable $e) {
+            report($e); // growth:partners retries from the approved referral
+        }
+
         // تلگرام به مُعرّف پس از تایید (بعد از COMMIT)
         \DB::afterCommit(function () use ($ref) {
             try {

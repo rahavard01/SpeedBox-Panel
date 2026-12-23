@@ -17,6 +17,65 @@ def config(engine='gost'):
             'settings':{**copy.deepcopy(defaults),'engine':engine,'transport':'gre' if engine=='gre' else 'tcp','peer_host':'192.0.2.2','local_endpoint':'192.0.2.1','public_host':'192.0.2.1','inner_iran':'10.226.0.1/30','inner_foreign':'10.226.0.2/30','protocol':'both','mappings':[{'public_port':7798,'public_end':7798,'target_port':7798,'target_end':7798},{'public_port':8443,'public_end':8443,'target_port':443,'target_end':443}]}}
 
 class Identity(unittest.TestCase):
+    def test_compiled_backpack_receiver_restores_legacy_unit(self):
+        old = {**plan('foreign'), 'mode': 'proxy-v2', 'udp': False}
+        compiled = {**old, 'proxy_receiver': 'go', 'staged': True}
+        completed = subprocess.CompletedProcess([], 0, '', '')
+        with tempfile.TemporaryDirectory() as d, patch.object(o, 'ROOT', Path(d)/'state'), \
+                patch.object(o, 'ETC', Path(d)/'etc'), patch.object(o, 'RUN', Path(d)/'run'), \
+                patch.object(o, 'UNITS', Path(d)/'units'), patch.object(o, 'command', return_value=completed), \
+                patch.object(o, 'protect_proxy_listener') as protect:
+            o.install(IDENT, compiled, enabled=False)
+            paths = o.paths(IDENT)
+            self.assertIn('ExecStartPre=/usr/bin/python3 /opt/speedbox-origin/host.py prepare-backpack-proxy',
+                          paths['unit'].read_text())
+            config = o.proxy_go_file(IDENT)
+            self.assertIn(f'ExecStart={o.BINARY} {config}', paths['unit'].read_text())
+            o.prepare_backpack_proxy(IDENT)
+            protect.assert_called_once_with(IDENT, compiled['port'])
+            self.assertTrue(Path(o.read(config)['proxy']['pending_file']).is_file())
+            o.install(IDENT, old, enabled=False)
+            self.assertIn('ExecStart=/usr/bin/python3 /opt/speedbox-origin/host.py proxy-serve',
+                          paths['unit'].read_text())
+            self.assertFalse(config.exists())
+
+    def test_backpack_proxy_receiver_is_ready_before_starting_the_carrier(self):
+        p={**plan('foreign'),'mode':'proxy-v2','udp':False,'staged':True}
+        request={'action':'apply','name':IDENT,'kind':'reverse','ports':'7798=7798','origin_plan':p}
+        events=[]
+        with tempfile.TemporaryDirectory() as d, patch.object(o,'ROOT',Path(d)), patch.object(o,'UNITS',Path(d)), \
+                patch.object(o,'preflight'), patch.object(o,'install',side_effect=lambda *args:events.append('receiver')), \
+                patch.object(o,'native',side_effect=lambda *args:events.append('carrier')):
+            o.dispatch('backpack',request)
+        self.assertEqual(events,['receiver','carrier'])
+
+    def test_native_gost_keeps_udp_on_origin(self):
+        private=dict(iran='192.0.2.1',foreign='192.0.2.2',carrier_port=25001,transport='tcp',peer_guard=True)
+        cfg=config()
+        cfg['settings']['mappings'].pop()
+        cfg['settings']['version']='3.3.3'
+        selected={**plan(),'mode':'proxy-v2','gost_proxy':private}
+        for transport in ('tcp','grpc'):
+            for protocol in ('tcp','both'):
+                with self.subTest(transport=transport,protocol=protocol):
+                    cfg['settings'].update(transport=transport,protocol=protocol)
+                    p={**selected,'udp':protocol=='both','gost_proxy':{**private,'transport':transport,
+                        'carrier_port':25002 if transport=='grpc' else 25001}}
+                    transformed=o.transform('network',{'action':'apply','config':cfg},p)['config']
+                    args=h.gost_arguments(h.validate(transformed))
+                    target='127.0.0.1:25001' if transport=='grpc' else '192.0.2.2:25001'
+                    self.assertIn(f'-L=tcp://:7798/{target}?handler.proxyProtocol=2', args)
+                    self.assertIn(f'-L=tcp://127.0.0.1:25001/{target}?handler.proxyProtocol=2', args)
+                    self.assertEqual(f'-L=udp://127.0.0.1:25001/{target}' in args, protocol=='both')
+                    self.assertFalse(any(arg.startswith('-L=udp://:7798') for arg in args))
+                    unit=h.service_text(transformed)
+                    self.assertNotIn('protect-carrier',unit)
+                    self.assertNotIn('protect-peer',unit)
+                    if transport=='grpc':
+                        receiver=h.service_text({**transformed,'side':'foreign'})
+                        self.assertIn('protect-peer',receiver)
+                        self.assertIn('192.0.2.1',receiver)
+
     def test_opt_out_removes_adapter_and_keeps_native_mappings(self):
         for backend in ('backpack','gost','gre'):
             with self.subTest(backend=backend),tempfile.TemporaryDirectory() as d,patch.object(o,'ROOT',Path(d)/'state'),patch.object(o,'ETC',Path(d)/'etc'),patch.object(o,'RUN',Path(d)/'run'),patch.object(o,'UNITS',Path(d)/'units'),patch.object(o,'command',return_value=subprocess.CompletedProcess([],0,'','')),patch.object(o,'preflight') as preflight,patch.object(o,'install') as install:

@@ -16,6 +16,7 @@ use App\Services\PanelPricingService;
 use App\Services\TransactionLogger;
 use App\Services\PanelAccountActionService;
 use App\Services\PartnerTariffAccessService;
+use App\Services\TariffConnectionPolicy;
 
 /**
  * NOTE: این نسخه مشکل «کسر اعتبار اما عدم ساخت یوزر» را با
@@ -403,7 +404,8 @@ class V2UserController extends Controller
             ->get()
             ->groupBy('tariff_group_id');
 
-        $planGroups = $groups->map(function ($group) use ($plans, $isVolumePartner) {
+        $limits = app(TariffConnectionPolicy::class)->limitsForGroups($groupIds);
+        $planGroups = $groups->map(function ($group) use ($plans, $limits) {
             $rows = ($plans[$group->id] ?? collect())->keyBy('plan_key');
 
             if ((string) $group->group_type === 'volume') {
@@ -432,6 +434,7 @@ class V2UserController extends Controller
                 'group_type' => (string) $group->group_type,
                 'service_type'=>$group->service_type??'v2ray',
                 'plan_enabled' => $enabled,
+                'connection_limits' => $limits[$group->id] ?? [],
             ];
         })->values();
 

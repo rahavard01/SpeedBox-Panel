@@ -3,11 +3,24 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\TransactionOperator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class BillingController extends Controller
 {
+    private function storeBuyers($rows): array
+    {
+        $ids=$rows->filter(fn($r)=>str_starts_with((string)$r->type,'store_'))
+            ->map(fn($r)=>data_get(is_string($r->meta)?json_decode($r->meta,true):$r->meta,'store_order'))->filter();
+        if ($ids->isEmpty()) return [];
+        return DB::table('store_orders as o')
+            ->leftJoin('user_bot_orders as b','b.id','=','o.bot_order_id')
+            ->join('panel_users as p','p.id','=','o.owner_id')
+            ->whereIn('o.id',$ids)->select('o.id','p.code','b.payload->store_username as buyer')
+            ->get()->mapWithKeys(fn($r)=>[$r->id=>($r->buyer && $r->buyer!=='null' ? $r->buyer : $r->code)])->all();
+    }
+
     /**
      * GET /api/user/transactions
      * فقط تراکنش‌های همان کاربر لاگین‌شده را برمی‌گرداند.
@@ -72,7 +85,8 @@ class BillingController extends Controller
         // خروجی مطابق انتظارات فرانت
         app(\App\Services\SubscriptionReservationHistory::class)->attach($rows);
         app(\App\Services\TransactionServiceSnapshot::class)->attach($rows);
-        $out = $rows->map(function ($r) use ($user, $idToUsername) {
+        $buyers=$this->storeBuyers($rows);
+        $out = $rows->map(function ($r) use ($buyers,$user, $idToUsername) {
 
             // علامت مبلغ بر اساس جهت تراکنش
             $base = (int) $r->amount;
@@ -91,7 +105,10 @@ class BillingController extends Controller
                 }
             }
 
-            if (($r->type ?? '') === 'referrer_commission') {
+            $isCampaignReward = in_array($r->type ?? '', ['campaign_reward','league_prize'],true);
+            if ($isCampaignReward) {
+                $affected_users = filled($user->code) ? [$user->code] : [];
+            } elseif (($r->type ?? '') === 'referrer_commission') {
                 // ✅ فقط برای کمیسیون معرّف: از کُدِ پنل داخل متا استفاده کن
                 $code = $meta['source_user_code'] ?? null;
                 if (is_string($code) && $code !== '') {
@@ -165,6 +182,7 @@ class BillingController extends Controller
             return [
                 'id'                => $r->id,
                 'created_at'        => $r->created_at,
+                'campaign_label' => \App\Services\Growth\Gifts::label((string)$r->type,$meta),
                 'type'              => $r->type ?? '-',
                 'amount'            => $signed,                          // با علامت
                 'signed_amount'     => $signed,                          // برای کارت موبایل صورت‌حساب
@@ -172,15 +190,16 @@ class BillingController extends Controller
                 'status'            => $r->status ?? 'unknown',
                 'reservation_state' => $r->reservation_history ? end($r->reservation_history)['state'] : null,
                 'reservation_history' => $r->reservation_history,
-                'performed_by_role' => \App\Services\TransactionOperator::displayRole($r->performed_by_role ?? null, $meta),
+                'performed_by_role' => $this->operatorFor($r, $meta),
                 'meta'              => [
                     'operator_source' => $meta['operator_source'] ?? null,
+                    'campaign_title' => $meta['campaign_title'] ?? null,
                 ],
                 'user_code'         => $user->code,                      // برای شارژ کیف پول
-                'username'          => $user->email,                     // fallback اگر meta خالی بود
-                'affected_users'    => $affected_users,                  // نام کاربری/پنل برای نمایش
+                'username'          => !empty($meta['store_order']) ? ($buyers[$meta['store_order']] ?? $user->code) : ($isCampaignReward ? $user->code : $user->email),
+                'affected_users'    => !empty($meta['store_order']) ? [$buyers[$meta['store_order']] ?? '—'] : $affected_users,                  // نام کاربری/پنل برای نمایش
                 'plan_key'          => $planKey,       // مثل '1m'، '3m'، ...
-                'plan_label'        => $planLabel,     // مثل «یک ماهه»
+                'plan_label'        => !empty($meta['store_order']) ? $meta['product'].' - '.(($meta['user_bot_order_code']??null) ?: 'SB-'.$meta['store_order']) : $planLabel,     // مثل «یک ماهه»
                 'service_type' => $r->service_type ?? null,
                 'account_count' => $r->account_count ?? 1,
                 'tariff_group_id'   => $meta['tariff_group_id'] ?? null,
@@ -197,6 +216,14 @@ class BillingController extends Controller
         });
 
         return response()->json($out);
+    }
+
+    public function panelCodes()
+    {
+        return response()->json(DB::table('panel_users')
+            ->whereNotNull('code')
+            ->where('code', '<>', '')
+            ->pluck('code'));
     }
 
     public function all(Request $request)
@@ -255,7 +282,8 @@ class BillingController extends Controller
 
         app(\App\Services\SubscriptionReservationHistory::class)->attach($rows);
         app(\App\Services\TransactionServiceSnapshot::class)->attach($rows);
-        $out = $rows->map(function ($r) use ($idToUsername) {
+        $buyers=$this->storeBuyers($rows);
+        $out = $rows->map(function ($r) use ($buyers,$idToUsername) {
             $base = (int) $r->amount;
             $dir  = strtolower((string) $r->direction);
             $signed = in_array($dir, ['debit','out','minus'], true) ? -$base : +$base;
@@ -272,7 +300,10 @@ class BillingController extends Controller
 
             $affected_users = [];
 
-            if (($r->type ?? '') === 'referrer_commission') {
+            $isCampaignReward = in_array($r->type ?? '', ['campaign_reward','league_prize'],true);
+            if ($isCampaignReward) {
+                $affected_users = filled($r->owner_code) ? [$r->owner_code] : [];
+            } elseif (($r->type ?? '') === 'referrer_commission') {
                 $code = $meta['source_user_code'] ?? null;
                 if (is_string($code) && $code !== '') {
                     $affected_users = [$code];
@@ -337,9 +368,12 @@ class BillingController extends Controller
                 $trafficGb = (int) $meta['volume_gb'];
             }
 
+            $operator = $this->operatorFor($r, $meta);
+
             return [
                 'id'                => $r->id,
                 'created_at'        => $r->created_at,
+                'campaign_label' => \App\Services\Growth\Gifts::label((string)$r->type,$meta),
                 'type'              => $r->type ?? '-',
                 'amount'            => $signed,
                 'direction'         => $r->direction,
@@ -348,14 +382,14 @@ class BillingController extends Controller
                 'status'            => $r->status ?? 'unknown',
                 'reservation_state' => $r->reservation_history ? end($r->reservation_history)['state'] : null,
                 'reservation_history' => $r->reservation_history,
-                'performed_by_role' => \App\Services\TransactionOperator::displayRole($r->performed_by_role ?? null, $meta),
-                'operator'          => \App\Services\TransactionOperator::displayRole($r->performed_by_role ?? null, $meta),
+                'performed_by_role' => $operator,
+                'operator'          => $operator,
                 'meta'              => $meta,
                 'user_code'         => $r->owner_code ?? '',
-                'username'          => $r->owner_email ?? '',
-                'affected_users'    => $affected_users,
+                'username'          => !empty($meta['store_order']) ? ($buyers[$meta['store_order']] ?? $r->owner_code) : ($isCampaignReward ? $r->owner_code : $r->owner_email),
+                'affected_users'    => !empty($meta['store_order']) ? [$buyers[$meta['store_order']] ?? '—'] : $affected_users,
                 'plan_key'          => $planKey,
-                'plan_label'        => $planLabel,
+                'plan_label'        => !empty($meta['store_order']) ? $meta['product'].' - '.(($meta['user_bot_order_code']??null) ?: 'SB-'.$meta['store_order']) : $planLabel,
                 'service_type' => $r->service_type ?? null,
                 'account_count' => $r->account_count ?? 1,
                 'tariff_group_id'   => $meta['tariff_group_id'] ?? null,
@@ -374,5 +408,11 @@ class BillingController extends Controller
         return response()->json($out);
     }
 
+    private function operatorFor(object $transaction, array $meta): int|string
+    {
+        $role = TransactionOperator::displayRole($transaction->performed_by_role ?? null, $meta);
+
+        return $role === 'unknown' && ($transaction->type ?? '') === 'campaign_reward' ? 'system' : $role;
+    }
 }
 

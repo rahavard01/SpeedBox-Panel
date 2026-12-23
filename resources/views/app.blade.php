@@ -24,6 +24,7 @@
 
   <meta name="csrf-token" content="{{ csrf_token() }}">
 
+  <script src="/speedbox/infrastructure-copy.js?v={{ filemtime(public_path('speedbox/infrastructure-copy.js')) }}"></script>
   <script src="/speedbox/certificate-dns.js?v={{ filemtime(public_path('speedbox/certificate-dns.js')) }}"></script>
   <script src="/speedbox/node-editor.js?v={{ filemtime(public_path('speedbox/node-editor.js')) }}"></script>
   <script src="/speedbox/emergency-configs.js?v={{ filemtime(public_path('speedbox/emergency-configs.js')) }}"></script>
@@ -34,11 +35,15 @@
   <link rel="stylesheet" href="/speedbox/wireguard.css?v={{ filemtime(public_path('speedbox/wireguard.css')) }}">
   <script src="/speedbox/wireguard.js?v={{ filemtime(public_path('speedbox/wireguard.js')) }}"></script>
   <script src="/speedbox/jalali-calendar.js?v={{ filemtime(public_path('speedbox/jalali-calendar.js')) }}"></script>
+  <script src="/speedbox/openvpn.js?v={{ filemtime(public_path('speedbox/openvpn.js')) }}"></script>
+  <script src="/speedbox/smartdns-engine.js?v={{ filemtime(public_path('speedbox/smartdns-engine.js')) }}"></script>
+  <script src="/speedbox/managed-vpn-services.js?v={{ filemtime(public_path('speedbox/managed-vpn-services.js')) }}"></script>
   <script src="/speedbox/anyconnect.js?v={{ filemtime(public_path('speedbox/anyconnect.js')) }}"></script>
   <script src="/speedbox/infrastructure.js?v={{ filemtime(public_path('speedbox/infrastructure.js')) }}"></script>
   <script src="/speedbox/register-infrastructure.js?v={{ filemtime(public_path('speedbox/register-infrastructure.js')) }}"></script>
   <script src="/speedbox/panel-tooltip.js?v={{ filemtime(public_path('speedbox/panel-tooltip.js')) }}"></script>
   <script src="/speedbox/partner-statistics.js?v={{ filemtime(public_path('speedbox/partner-statistics.js')) }}"></script>
+  <script src="/speedbox/subscription-guide.js?v={{ filemtime(public_path('speedbox/subscription-guide.js')) }}"></script>
 
   {{-- Vite --}}
   @if($isViteDev)
@@ -58,6 +63,8 @@
   @endif
 
   <link rel="stylesheet" href="/speedbox/panel-controls.css?v={{ filemtime(public_path('speedbox/panel-controls.css')) }}">
+  <link rel="stylesheet" href="/speedbox/telegram-broadcast-status.css?v={{ filemtime(public_path('speedbox/telegram-broadcast-status.css')) }}">
+  <script defer src="/speedbox/telegram-broadcast-status.js?v={{ filemtime(public_path('speedbox/telegram-broadcast-status.js')) }}"></script>
   <link rel="stylesheet" href="/speedbox/bot-faqs.css?v={{ filemtime(public_path('speedbox/bot-faqs.css')) }}">
   <link rel="stylesheet" href="/speedbox/branding.css?v={{ filemtime(public_path('speedbox/branding.css')) }}">
   <link rel="stylesheet" href="/speedbox/infrastructure.css?v={{ filemtime(public_path('speedbox/infrastructure.css')) }}">
@@ -65,7 +72,9 @@
   <link rel="stylesheet" href="/speedbox/tunnels.css?v={{ filemtime(public_path('speedbox/tunnels.css')) }}">
   <link rel="stylesheet" href="/speedbox/emergency-configs.css?v={{ filemtime(public_path('speedbox/emergency-configs.css')) }}">
   <link rel="stylesheet" href="/speedbox/partner-statistics.css?v={{ filemtime(public_path('speedbox/partner-statistics.css')) }}">
+  <link rel="stylesheet" href="/speedbox/subscription-guide.css?v={{ filemtime(public_path('speedbox/subscription-guide.css')) }}">
   <link rel="stylesheet" href="/speedbox/wide-layout.css?v={{ filemtime(public_path('speedbox/wide-layout.css')) }}">
+  <link rel="stylesheet" href="/speedbox/list-layout.css?v={{ filemtime(public_path('speedbox/list-layout.css')) }}">
   <script defer src="/speedbox/wide-layout.js?v={{ filemtime(public_path('speedbox/wide-layout.js')) }}"></script>
 
   {{-- Icons & PWA (RELATIVE) --}}
@@ -90,6 +99,7 @@
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#070000">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="stylesheet" href="/speedbox/country-picker.css?v={{ filemtime(public_path('speedbox/country-picker.css')) }}">
 </head>
 <body>
   <noscript>برای استفاده از این برنامه لازم است JavaScript مرورگر شما فعال باشد.</noscript>

@@ -85,6 +85,7 @@ type UserSpec struct {
 	SpeedLimit             int
 	DeviceLimit            int
 	SubscriptionGeneration uint64 `json:"subscription_generation"`
+	OfflineUntil           *int64 `json:"offline_until,omitempty"`
 }
 
 func (n *NodeSpec) GetProxyProtocol() bool {

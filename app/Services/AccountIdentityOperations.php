@@ -11,7 +11,7 @@ use Illuminate\Support\Str;
 
 final class AccountIdentityOperations
 {
-    public const FIELDS = ['id','service_type','wireguard_instance_id', 'email', 'u', 'd', 'transfer_enable', 'expired_at', 'plan_id', 'group_id',
+    public const FIELDS = ['id','service_type','wireguard_instance_id','anyconnect_instance_id','openvpn_instance_id','outline_instance_id','smart_dns_instance_id','ipsec_instance_id', 'email', 'u', 'd', 'transfer_enable', 'expired_at', 'plan_id', 'group_id',
         'speed_limit', 'device_limit', 'banned', 'remarks', 'account_plan_name', 'account_group_type',
         'account_tariff_group_id', 'account_plan_key', 'reset_count', 'last_reset_at', 'next_reset_at', 'updated_at'];
 
@@ -35,9 +35,22 @@ final class AccountIdentityOperations
                     'last_handshake' => 0,
                 ]);
             }
-            SyncWireGuard::dispatch((int) $user->wireguard_instance_id)->afterCommit();
+            VpnCountries::sync('wireguard', VpnCountries::ids($user));
         }
-        DB::table('speedbox_connection_leases')->where('user_id', $id)->delete();
+        if (IpsecService::type($user)) app(IpsecService::class)->rotate($user);
+        if (SubscriptionServiceType::of($user) === 'openvpn') {
+            \App\Models\OpenVpnProfile::where('user_id',$id)->delete();
+        }
+        if (SubscriptionServiceType::of($user) === 'smartdns' && $user->smart_dns_instance_id) {
+            \App\Jobs\SyncSmartDns::dispatch((int) $user->smart_dns_instance_id)->afterCommit();
+        }
+        $leases = DB::table('speedbox_connection_leases')->where('user_id', $id);
+        if (Schema::hasColumn('speedbox_connection_leases', 'reserved_until')) {
+            // Revoke the credential immediately without reassigning a partitioned IP slot.
+            (clone $leases)->where('reserved_until', '>', time())->update(['lease_id' => '', 'expires_at' => 0]);
+            $leases->where('reserved_until', '<=', time());
+        }
+        $leases->delete();
         $after = DB::table('v2_user')->where('id', $id)->first();
         self::syncBotSessions($user, $after);
         self::audit($user, $operator, 'reset_secret');
@@ -62,17 +75,25 @@ final class AccountIdentityOperations
 
     public static function hasOpenBotOrders(object $user): bool
     {
+        if (Schema::hasColumn('user_bot_orders', 'requested_email')) {
+            return UserBot\BotUsername::open(DB::table('user_bot_orders')->where('account_email', $user->email))->lockForUpdate()->first(['id']) !== null;
+        }
         return Schema::hasTable('user_bot_orders') && DB::table('user_bot_orders')->where('account_email', $user->email)
             ->whereNotIn('status', ['done', 'rejected', 'failed', 'expired', 'cancelled', 'invalid'])->exists();
     }
 
     public static function syncBotSessions(object $before, ?object $after): void
     {
+        $multi = Schema::hasTable('user_bot_accounts');
+        if ($multi && (!$after || ($before->token ?? null) !== ($after->token ?? null))) {
+            DB::table('user_bot_accounts')->where('user_id', $before->id)->delete();
+            $after = null;
+        }
         $sessions = UserBotSession::where('account_email', $before->email)
             ->orWhere('account_snapshot->id', $before->id)->lockForUpdate()->get();
         foreach ($sessions as $session) {
             if ($after === null) {
-                $session->fill(['is_logged_in' => false, 'account_email' => null, 'account_sub_link' => null,
+                $session->fill(['is_logged_in' => $multi && DB::table('user_bot_accounts')->where('session_id', $session->id)->exists(), 'account_email' => null, 'account_sub_link' => null,
                     'account_snapshot' => null, 'state' => null, 'state_data' => null]);
             } else {
                 $snapshot = $session->account_snapshot ?: [];

@@ -49,7 +49,7 @@ func (f *batchFixture) RenewConnectionLeases(_ context.Context, in []Renewal) ([
 func goodResults(in []Renewal) []RenewalResult {
 	out := make([]RenewalResult, len(in))
 	for i, item := range in {
-		out[len(in)-i-1] = RenewalResult{item, true, 60}
+		out[len(in)-i-1] = RenewalResult{Renewal: item, Allowed: true, TTL: 60}
 	}
 	return out
 }

@@ -265,6 +265,7 @@ class TransactionLogger
                 }
             }
 
+            if (!$isAdminManualTopup) \App\Services\Growth\PartnerCampaigns::afterPayment($txId);
             return $txId;
         });
     }

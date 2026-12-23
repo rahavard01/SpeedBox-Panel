@@ -200,3 +200,45 @@ func TestSpeedboxCDNUsesEdgeDomainAndIndependentOriginPort(t *testing.T) {
 		t.Fatal("direct path changed")
 	}
 }
+
+func TestSpeedboxAuthenticatedReverseOptions(t *testing.T) {
+	request := SpeedboxRequest{
+		Action: "render", Name: "sb-" + strings.Repeat("a", 32),
+		Host: "127.0.0.1", Kind: "reverse", Role: "server",
+		Transport: "tcp", Token: strings.Repeat("x", 64),
+		Port: 31964, Ports: "31965=31966",
+		UDP: true, PortProtocol: "udp", Encryption: "stealth",
+	}
+	rendered, err := SpeedboxExecute(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := rendered.(map[string]string)["main"]
+	for _, option := range []string{`port_protocol = "udp"`, `encryption = "stealth"`, `peer_auth = "required"`, `accept_udp = true`} {
+		if !strings.Contains(body, option) {
+			t.Errorf("missing %s", option)
+		}
+	}
+	request.PortProtocol = "invalid"
+	if _, err := SpeedboxExecute(request); err == nil {
+		t.Error("invalid port protocol was accepted")
+	}
+	request.PortProtocol = ""
+	request.Encryption = "none"
+	if _, err := SpeedboxExecute(request); err == nil {
+		t.Error("an explicit plaintext mode was accepted")
+	}
+	request.Encryption = ""
+	for _, transport := range []string{"sudoku", "ledger", "xdi"} {
+		request.Transport = transport
+		rendered, err := SpeedboxExecute(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := rendered.(map[string]string)["main"]
+		if transport == "xdi" && !strings.Contains(body, `transport = "xdi"`) ||
+			transport != "xdi" && !strings.Contains(body, fmt.Sprintf("encryption = %q", transport)) {
+			t.Errorf("missing transport definition for %s", transport)
+		}
+	}
+}

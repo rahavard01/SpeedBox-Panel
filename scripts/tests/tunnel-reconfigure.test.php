@@ -52,6 +52,21 @@ $app->instance(Illuminate\Contracts\Routing\ResponseFactory::class,new Illuminat
 if(!class_exists(App\Http\Controllers\Controller::class))class_alias(Illuminate\Routing\Controller::class,App\Http\Controllers\Controller::class);
 $controller=new App\Http\Controllers\Api\Admin\TunnelController();
 $t=$make('same-card',1,2,8000);$unrelated=$make('shared-peer',1,3,9000);
+$udpTunnel = clone $t;
+$udpTunnel->forceFill(['transport' => 'tcp', 'settings' => [
+    ...$t->settings, 'accept_udp' => true, 'port_protocol' => 'udp', 'encryption' => 'stealth',
+]]);
+$legacyEdit = Illuminate\Http\Request::create('/', 'PUT', [
+    ...array_diff_key($udpTunnel->settings, array_flip(['port_protocol', 'encryption'])),
+    'name' => 'same-card',
+]);
+$udpSettings = $controller->settings($legacyEdit, 'reverse', 'tcp', $udpTunnel);
+$check($udpSettings['port_protocol'] === 'udp' && $udpSettings['encryption'] === 'stealth',
+    'an older panel client preserves the forwarded protocol and encryption during edits');
+$legacyEdit->merge(['accept_udp' => false]);
+$tcpSettings = $controller->settings($legacyEdit, 'reverse', 'tcp', $udpTunnel);
+$check(!$tcpSettings['accept_udp'] && !isset($tcpSettings['port_protocol']),
+    'the legacy UDP toggle can still switch to TCP');
 $test=TunnelConnectionTest::create(['iran_server_id'=>1,'foreign_server_id'=>2,'status'=>'completed','results'=>$manager->rows([
  ['k'=>'reverse','t'=>'tcp','s'=>'ok','o'=>60,'n'=>60],['k'=>'direct','t'=>'xdi','s'=>'ok','o'=>60,'n'=>60],
  ['k'=>'reverse','t'=>'wss','s'=>'unstable','o'=>30,'n'=>60],['k'=>'reverse','t'=>'udp','s'=>'ok','o'=>60,'n'=>60],

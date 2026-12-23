@@ -11,7 +11,7 @@ final class NetworkTunnelManager
     public function defaults(): array
     {
         return ['engine'=>'gost','name'=>'','iran_server_id'=>null,'foreign_server_id'=>null,'public_host'=>'','peer_host'=>'','local_endpoint'=>'',
-            'version'=>'3.0.0','transport'=>'tcp','protocol'=>'tcp','tunnel_port'=>8443,
+            'version'=>NetworkTunnelRules::GOST_VERSION,'transport'=>'tcp','protocol'=>'tcp','tunnel_port'=>8443,
             'mappings'=>[['public_port'=>443,'target_port'=>443]],'mtu'=>1400,'ttl'=>64,'gre_key'=>0,
             'inner_iran'=>'','inner_foreign'=>'','addresses'=>[],'bind_device'=>'','tos'=>0,'tx_queue'=>1000,
             'checksum'=>false,'sequence'=>false,'pmtud'=>true,'ignore_df'=>false,'hop_limit'=>64,'encap_limit'=>4,'flow_label'=>0,

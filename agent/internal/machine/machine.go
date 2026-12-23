@@ -4,8 +4,10 @@ package machine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/cedar2025/xboard-node/internal/continuity"
 	"sync"
 	"time"
 
@@ -34,6 +36,10 @@ type nodeHandle struct {
 //   - maintains a shared WS connection that demuxes events by node_id
 //   - reports machine-level load via POST /machine/status
 type Orchestrator struct {
+	cache        *continuity.Store
+	rosterHash   [32]byte
+	rosterSaved  time.Time
+	offlineBoot  bool
 	rediscoverMu sync.Mutex
 	syncRequests chan machineSync
 	cfg          *config.Config
@@ -82,18 +88,20 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	o.runCtx = ctx
 	unregister := runtimecontrol.Register(o.cfg.Panel.URL, o.cfg.Machine.MachineID, o.SyncNow)
 	defer unregister()
-	nodesResp, err := o.client.GetMachineNodes()
+	o.cache = continuity.New(continuity.Root, o.cfg.Panel.URL, o.cfg.Machine.Token, o.cfg.Machine.MachineID, 0)
+	nodesResp, err := o.initialRoster()
 	if err != nil {
-		return fmt.Errorf("initial node discovery: %w", err)
+		return err
 	}
-
 	o.applyIntervals(nodesResp.BaseConfig)
 	nlog.Core().Info(fmt.Sprintf("machine %d: discovered %d nodes",
 		o.cfg.Machine.MachineID, len(nodesResp.Nodes)))
 
 	// Start machine-level WS as early as possible so sync.nodes can reach an
 	// empty machine before the first node is attached.
-	o.tryStartWS(ctx)
+	if !o.offlineBoot {
+		o.tryStartWS(ctx)
+	}
 
 	// Serialize initial startup with immediate rediscovery events.
 	o.rediscoverMu.Lock()
@@ -155,7 +163,11 @@ func (o *Orchestrator) startNode(ctx context.Context, mn panel.MachineNode) {
 	// Pre-fetch node config to detect transport-based kernel requirements.
 	// If the transport (e.g. xhttp) is incompatible with the configured kernel
 	// (e.g. singbox), auto-switch to the required kernel for this node.
-	if cfgSnapshot, err := perNodeClient.GetConfig(); err == nil && cfgSnapshot != nil {
+	if o.offlineBoot {
+		if k := service.CachedKernel(nodeCfg.Panel); k == "xray" || k == "singbox" {
+			nodeCfg.Kernel.Type = k
+		}
+	} else if cfgSnapshot, err := perNodeClient.GetConfig(); err == nil && cfgSnapshot != nil {
 		resolved := model.ResolveKernelForTransport(cfgSnapshot.Network, nodeCfg.Kernel.Type)
 		if model.IsTCPHTTPTransport(cfgSnapshot.Network, cfgSnapshot.NetworkSettings) {
 			resolved = "xray"
@@ -255,6 +267,8 @@ func (o *Orchestrator) rediscover(ctx context.Context) error {
 		return err
 	}
 
+	o.saveRoster(nodesResp)
+	o.offlineBoot = false
 	wanted := make(map[int]panel.MachineNode, len(nodesResp.Nodes))
 	for _, n := range nodesResp.Nodes {
 		wanted[n.ID] = n
@@ -278,6 +292,9 @@ func (o *Orchestrator) rediscover(ctx context.Context) error {
 
 	for _, id := range toRemove {
 		o.stopNode(id)
+		if _, exists := wanted[id]; !exists {
+			service.ForgetNode(o.cfg.ExpandMachineNode(id, "").Panel)
+		}
 	}
 
 	for _, n := range nodesResp.Nodes {
@@ -444,4 +461,42 @@ func (p *machineNodePush) SendDeviceReport(devices map[int][]string) {
 	payload["devices"] = strDevices
 	data, _ := json.Marshal(payload)
 	p.ws.SendRaw(panel.WSEventReportDevices, data)
+}
+
+func (o *Orchestrator) saveRoster(nodes *panel.MachineNodesResponse) {
+	if o.cache == nil {
+		return
+	}
+	data, err := json.Marshal(nodes)
+	if err != nil {
+		return
+	}
+	hash := sha256.Sum256(data)
+	if hash == o.rosterHash && time.Since(o.rosterSaved) < time.Hour {
+		return
+	}
+	if err := o.cache.Save("machine", nodes); err != nil {
+		nlog.Core().Warn("machine checkpoint unavailable", "error", err)
+		return
+	}
+	o.rosterHash = hash
+	o.rosterSaved = time.Now()
+}
+
+func (o *Orchestrator) initialRoster() (*panel.MachineNodesResponse, error) {
+	nodesResp, err := o.client.GetMachineNodes()
+	if err != nil {
+		nodesResp = &panel.MachineNodesResponse{}
+		if !continuity.Temporary(err) || o.cache.Load("machine", nodesResp, 0, false) != nil {
+			if !continuity.Temporary(err) {
+				o.cache.Remove("machine")
+			}
+			return nil, fmt.Errorf("initial node discovery: %w", err)
+		}
+		o.offlineBoot = true
+	} else {
+		o.saveRoster(nodesResp)
+	}
+
+	return nodesResp, nil
 }

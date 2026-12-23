@@ -3,9 +3,11 @@ package panel
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cedar2025/xboard-node/internal/continuity"
 	"github.com/cedar2025/xboard-node/internal/tracker"
 	"io"
 	"net/http"
@@ -46,6 +48,8 @@ type Client struct {
 	apiSuccess    atomic.Uint64
 	apiFailure    atomic.Uint64
 	leaseBatchMax atomic.Int64
+	continuity    atomic.Bool
+	receipt       atomic.Bool
 }
 
 // NewClient creates a new panel API client.
@@ -111,7 +115,9 @@ func (c *Client) Handshake() (*HandshakeResponse, error) {
 	if size > admission.MaxRenewalBatch {
 		size = admission.MaxRenewalBatch
 	}
+	c.continuity.Store(size > 1 && hs.OfflinePolicyVersion == 1)
 	c.leaseBatchMax.Store(int64(size))
+	c.receipt.Store(hs.TrafficReceipt == 1)
 	return &hs, nil
 }
 
@@ -428,6 +434,26 @@ func (c *Client) postJSON(path string, payload map[string]interface{}) error {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("status %d: %s", resp.StatusCode, respBody)
 	}
+	if path == "/api/v2/server/report" {
+		// HTTP 200 alone also occurs on maintenance and login pages.
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+		var result struct {
+			Data    bool   `json:"data"`
+			Receipt string `json:"traffic_receipt"`
+		}
+		if err != nil || len(data) > 4096 || json.Unmarshal(data, &result) != nil || !result.Data {
+			return errors.New("report was not acknowledged")
+		}
+		if rows, ok := payload["traffic_v2"].([]tracker.TrafficBatch); ok && len(rows) > 0 && c.receipt.Load() {
+			sum := sha256.New()
+			for _, r := range rows {
+				io.WriteString(sum, r.ID)
+			}
+			if result.Receipt != fmt.Sprintf("%x", sum.Sum(nil)) {
+				return errors.New("traffic receipt mismatch")
+			}
+		}
+	}
 	c.apiSuccess.Add(1)
 	return nil
 }
@@ -473,6 +499,16 @@ func (c *Client) doRequest(method, path string, body []byte, ifNoneMatch string)
 		c.apiFailure.Add(1)
 	}
 
+	if method == "GET" || path == "/api/v2/server/handshake" || path == "/api/v2/server/machine/nodes" {
+		if resp.StatusCode == 401 || resp.StatusCode == 403 {
+			drainAndClose(resp.Body)
+			return nil, continuity.ErrDenied
+		}
+		if resp.StatusCode == 408 || resp.StatusCode >= 500 {
+			drainAndClose(resp.Body)
+			return nil, fmt.Errorf("%w (HTTP %d)", continuity.ErrTemporary, resp.StatusCode)
+		}
+	}
 	nlog.Core().Debug("panel response", "method", method, "path", path, "status", resp.StatusCode)
 	return resp, nil
 }
@@ -515,9 +551,18 @@ func (c *Client) ConnectionLease(ctx context.Context, op string, uid int, ip, le
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return false, 0, errors.Join(admission.ErrTransientLease, err)
+		if continuity.Temporary(err) {
+			return false, 0, errors.Join(admission.ErrTransientLease, err)
+		}
+		return false, 0, err
 	}
 	defer drainAndClose(resp.Body)
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return false, 0, continuity.ErrDenied
+	}
+	if resp.StatusCode == 429 {
+		return false, 0, errors.Join(admission.ErrTransientLease, admission.ErrThrottled)
+	}
 	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		return false, 0, fmt.Errorf("%w (HTTP %d)", admission.ErrTransientLease, resp.StatusCode)
 	}
@@ -525,11 +570,31 @@ func (c *Client) ConnectionLease(ctx context.Context, op string, uid int, ip, le
 		return false, 0, fmt.Errorf("connection admission status %d", resp.StatusCode)
 	}
 	var grant struct {
-		Allowed bool `json:"allowed"`
-		TTL     int  `json:"ttl"`
+		Allowed *bool `json:"allowed"`
+		Revoked bool  `json:"revoked"`
+		TTL     int   `json:"ttl"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&grant); err != nil {
-		return false, 0, errors.Join(admission.ErrTransientLease, err)
+		return false, 0, err
 	}
-	return grant.Allowed, grant.TTL, nil
+	if grant.Allowed == nil {
+		return false, 0, errors.New("missing admission decision")
+	}
+	if grant.Revoked && !*grant.Allowed {
+		return false, 0, admission.ErrRevoked
+	}
+	return *grant.Allowed, grant.TTL, nil
+}
+
+// ResumeAdmission requires a fresh handshake and unconditional authoritative snapshot.
+func (c *Client) ResumeAdmission() error {
+	hs, err := c.Handshake()
+	if err != nil {
+		return err
+	}
+	if !hs.ConnectionLimits.Enabled {
+		return continuity.ErrDenied
+	}
+	c.ResetETags()
+	return nil
 }

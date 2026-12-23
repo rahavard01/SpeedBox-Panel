@@ -2,7 +2,12 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Growth\PartnerCampaignBot;
+
 use App\Http\Controllers\Controller;
+use App\Services\UserBot\BotUsername;
+use App\Services\UserBot\BotOrderMessages;
+use App\Services\PanelAccountOwnership;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -17,10 +22,15 @@ use Illuminate\Support\Facades\Storage;
 use App\Models\PanelCardNumber;
 use App\Services\TelegramNotifier;
 use App\Services\TelegramConfig;
+use App\Services\BotAccountMessages;
+use App\Services\TelegramBroadcast\BroadcastQueue;
 use Endroid\QrCode\Builder\Builder;
 use Endroid\QrCode\Writer\PngWriter;
 use App\Services\PartnerTariffAccessService;
+use App\Services\Store\PartnerShop;
+use App\Services\UserBot\UserBotTelegram;
 use App\Services\PurchasePlanDuration;
+use App\Services\TariffConnectionPolicy;
 use App\Models\PanelPaymentMethod;
 use App\Models\PanelCryptoWalletSetting;
 use App\Models\PanelCryptoTopup;
@@ -108,6 +118,12 @@ class TelegramWebhookController extends Controller
                 $data    = (string) data_get($cb, 'data');
                 $chatId  = (string) data_get($cb, 'message.chat.id');
                 $msgId   = (int)    data_get($cb, 'message.message_id');
+
+                if (str_starts_with($data,'country:')) {
+                    $bot = new \App\Services\UserBot\UserBotTelegram((string) TelegramConfig::token());
+                    $bot->countryCallback($chatId,(string)data_get($cb,'from.id'),$data,$cbId,$msgId);
+                    return response()->noContent();
+                }
 
                 // [ANN-TG] مشاهده اعلان توسط کاربر
                 if (preg_match('/^ann:view:(\d+)$/', $data, $m)) {
@@ -213,7 +229,7 @@ class TelegramWebhookController extends Controller
 
                 $this->sendMsgKb(
                     $chatId,
-                    "مبلغ شارژ کیف پول را انتخاب کنید:",
+                    PartnerCampaignBot::picker($user->id, 'card'),
                     $this->buildWalletAmountKeyboard()
                 );
 
@@ -478,8 +494,8 @@ class TelegramWebhookController extends Controller
 
         // --- Handle plain messages (/start, username, password) ---
         if ($msg = data_get($update, 'message')) {
-            $this->handleLoginMessage($msg);
-            return response()->noContent();
+            $reply = $this->handleLoginMessage($msg, (int) data_get($update, 'update_id'));
+            return $reply ? response()->json($reply) : response()->noContent();
         }
 
         // Other update types are ignored
@@ -487,9 +503,10 @@ class TelegramWebhookController extends Controller
     }
 
     // === LOGIN CONVERSATION ===
-    protected function handleLoginMessage(array $message): void
+    protected function handleLoginMessage(array $message, int $updateId = 0)
     {
-        if (!isset($message['chat']['id'])) return;
+        if (!isset($message['chat']['id']) || (int) $message['chat']['id'] < 0 || ($message['chat']['type'] ?? 'private') !== 'private'
+            || (isset($message['from']['id']) && (string) $message['from']['id'] !== (string) $message['chat']['id'])) return;
 
         $chatIdStr = (string) ($message['chat']['id'] ?? '');
         if ($chatIdStr === '') return;
@@ -500,13 +517,19 @@ class TelegramWebhookController extends Controller
         $s->last_activity = now();
         $s->save();
 
-        if (!in_array($text, ['', '↩️ بازگشت به منو', 'لغو'], true) && $s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
-            $this->deletePendingWalletPaymentMessage($s);
-        }
-
         if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT && $this->messageHasReceiptFile($message)) {
+            if (empty($message['photo']) && ($error = BotOrderMessages::receiptDocumentError((array) $message['document']))) {
+                $this->sendMsgKb($chatIdStr, $error, $this->buildBackKeyboard());
+                return;
+            }
             $this->handleWalletReceiptUpload($chatIdStr, $message, $s);
             return;
+        }
+
+        if ($s->panel_user_id && !empty($message['message_id']) && ($token = TelegramConfig::token())) {
+            if (app(BroadcastQueue::class)->seen($token, $chatIdStr, (int) ($message['message_id'] ?? 0), $updateId)) {
+                return;
+            }
         }
 
         if ($s->state === self::STATE_PARTNERS_BROADCAST_WAITING) {
@@ -547,53 +570,17 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
-            $chatIds = PanelBotSession::query()
-                ->join('panel_users as u', 'u.id', '=', 'panel_bot_sessions.panel_user_id')
-                ->whereNotNull('panel_bot_sessions.chat_id')
-                ->where('panel_bot_sessions.chat_id', '!=', (int) $chatId)
-                ->where('u.role', '<>', 1)
-                ->whereNotNull('u.telegram_user_id')
-                ->pluck('panel_bot_sessions.chat_id')
-                ->unique()
-                ->values();
+            $queue = app(BroadcastQueue::class);
+            $keyboard = $this->buildMainMenu(true, $user);
+            $result = $queue->webhook($token, 'partners_webhook', (int) $user->id, $s,
+                self::STATE_PARTNERS_BROADCAST_WAITING,
+                ['state' => self::STATE_LOGGED_IN, 'payload' => null, 'temp_username' => null],
+                $chatIdStr, $messageId, $updateId, $keyboard);
 
-            $sent = 0;
-            $failed = 0;
-
-            foreach ($chatIds as $targetChatId) {
-                try {
-                    $res = Http::timeout(15)->post("https://api.telegram.org/bot{$token}/copyMessage", [
-                        'chat_id' => (string) $targetChatId,
-                        'from_chat_id' => (string) $chatId,
-                        'message_id' => $messageId,
-                    ]);
-
-                    if ((bool) data_get($res->json(), 'ok')) {
-                        $sent++;
-                    } else {
-                        $failed++;
-                    }
-                } catch (\Throwable $e) {
-                    $failed++;
-                }
-            }
-
-            $s->update([
-                'state' => self::STATE_LOGGED_IN,
-                'payload' => null,
-                'temp_username' => null,
-            ]);
-
-            $this->sendMsgKb(
-                $chatIdStr,
-                "✅ پیام گروهی با موفقیت برای {$sent} اکانت تلگرام ارسال شد",
-                $this->buildMainMenu(true, $user)
-            );
-
-            return;
+            return $queue->webhookReply($result, $chatIdStr, $keyboard, partners: true);
         }
-        
-        if ($text === '') {
+
+        if ($text === '' && $s->state !== self::STATE_WALLET_TOPUP_RECEIPT) {
             $this->sendMsgKb(
                 $chatIdStr,
                 "سلام! برای شروع روی «🔐 ورود» بزنید یا /start ارسال کنید",
@@ -604,6 +591,9 @@ class TelegramWebhookController extends Controller
 
         // 1) خروج با منو/کامند — باید قبل از هر چیز هندل شود
         if ($text === '🚪 خروج' || $text === '/logout') {
+            if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
+                $this->deletePendingWalletPaymentMessage($s);
+            }
             if ($s->state === self::STATE_LOGGED_IN && $s->panel_user_id) {
                 if ($u = \App\Models\User::find($s->panel_user_id)) {
                     $u->telegram_user_id = null;
@@ -623,6 +613,9 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
+            if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
+                $this->deletePendingWalletPaymentMessage($s);
+            }
             $s->update([
                 'state' => self::STATE_PARTNERS_BROADCAST_WAITING,
                 'payload' => null,
@@ -671,8 +664,15 @@ class TelegramWebhookController extends Controller
             return;
         }
 
+        if (isset($s->payload['shop']) && ($text==='🔐 ورود' || preg_match('~^/(start|login)(\s|$)~',$text))) {
+            $s->update(['payload'=>null]);
+        }
+
         // 2) /start
-            if ($text !== '' && preg_match('/^\/start(\s|$)/', $text)) {
+        if ($text !== '' && preg_match('/^\/start(\s|$)/', $text)) {
+            if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
+                $this->deletePendingWalletPaymentMessage($s);
+            }
             if ($s->state === self::STATE_LOGGED_IN) {
                 $user = $s->panel_user_id ? User::find($s->panel_user_id) : null;
 
@@ -694,11 +694,23 @@ class TelegramWebhookController extends Controller
 
         // 3) شروع ورود با منو/کامند
         if ($text === '🔐 ورود' || $text === '/login') {
+            if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
+                $this->deletePendingWalletPaymentMessage($s);
+            }
             $s->update([
                 'state'         => self::STATE_AWAIT_USERNAME,
                 'temp_username' => null,
             ]);
             $this->sendMsgKb($chatIdStr, "💬 لطفاً <b>ایمیل</b> خود را وارد کنید ", $this->buildMainMenu(false));
+            return;
+        }
+
+        if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
+            $this->sendMsgKb(
+                $chatIdStr,
+                BotOrderMessages::receiptPrompt(!empty($s->payload['card_topup_id'])),
+                $this->buildBackKeyboard()
+            );
             return;
         }
 
@@ -718,25 +730,36 @@ class TelegramWebhookController extends Controller
             $isVolumePartner = !$isAdmin && $partnerPlanType === 'volume';
             $isBothPartner = !$isAdmin && $partnerPlanType === 'both';
 
+            if ($text===PartnerShop::MENU || isset($s->payload['shop'])) {
+                PartnerShop::handle($s,$user,$text,(int)($message['message_id']??0),new UserBotTelegram(TelegramConfig::token()));
+                return;
+            }
+
             if ($text === '🛒 خرید اکانت جدید') {
                 $groups = $this->availableTariffGroupsForBot($user, 'buy');
                 if (!$groups) {
                     $this->sendMsgKb($chatIdStr, '⚠️ در حال حاضر هیچ طرح فعالی برای خرید وجود ندارد', $this->buildMainMenu(true, $user));
                     return;
                 }
-                $services = array_values(array_unique(array_column($groups, 'service_type')));
+                $options = BotAccountMessages::serviceOptions(array_column($groups, 'service_type'));
+                $services = array_keys($options);
                 $s->update(['state' => count($services) > 1 ? self::STATE_BUY_SERVICE : self::STATE_BUY_TARIFF_GROUP,
                     'payload' => ['action' => 'buy_account', 'service_type' => count($services) === 1 ? $services[0] : null]]);
                 if (count($services) > 1) {
                     $this->sendMsgKb($chatIdStr, 'سرویس مورد نظر را انتخاب کنید:', [
-                        'keyboard' => collect(\App\Services\SubscriptionServiceType::BOT_LABELS)
-                            ->only($services)->map(fn ($label) => [['text' => $label]])->values()
+                        'keyboard' => collect($options)->map(fn ($label) => [['text' => $label]])->values()
                             ->push([['text' => '↩️ بازگشت به منو']])->all(),
                         'resize_keyboard' => true]);
                 } else {
                     $this->sendMsgKb($chatIdStr, 'طرح مورد نظر را انتخاب کنید:',
                         $this->buildTariffGroupKeyboard($user, 'buy', null, $services[0], session: $s));
                 }
+                return;
+            }
+
+            if ($text === BotUsername::EDIT) {
+                $s->update(['state' => 'rename_lookup', 'payload' => null]);
+                $this->sendMsgKb($chatIdStr, 'نام کاربری اکانت را وارد کنید:', $this->buildBackKeyboard());
                 return;
             }
 
@@ -853,10 +876,10 @@ class TelegramWebhookController extends Controller
         if ($s->state === self::STATE_BUY_SERVICE) {
             $user = $s->panel_user_id ? User::find($s->panel_user_id) : null;
             if (!$user) { $this->resetSession($s); return; }
-            $service = array_search($text, \App\Services\SubscriptionServiceType::BOT_LABELS, true);
+            $service = array_search($text, BotAccountMessages::SERVICE_OPTIONS, true);
             if (!$service || !$this->availableTariffGroupsForBot($user, 'buy', null, $service)) {
                 $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null, 'temp_username' => null]);
-                $this->sendMsgKb($chatIdStr, '⚠️ سرویس انتخاب‌شده در حال حاضر آماده فروش نیست؛ دوباره خرید اکانت جدید را انتخاب کنید.', $this->buildMainMenu(true, $user));
+                $this->sendMsgKb($chatIdStr, '⚠️ سرویس انتخاب‌شده در حال حاضر آماده فروش نیست.\n\nلطفاً طرح یا سرویس دیگری انتخاب کنید.', $this->buildMainMenu(true, $user));
                 return;
             }
             $s->update(['state' => self::STATE_BUY_TARIFF_GROUP, 'payload' => ['action' => 'buy_account', 'service_type' => $service]]);
@@ -903,7 +926,7 @@ class TelegramWebhookController extends Controller
 
             $this->sendMsgKb(
                 $chatIdStr,
-                "مدت اکانت را برای طرح «{$selected['name']}» انتخاب کنید:",
+                "مدت اکانت را برای طرح «".BotAccountMessages::display($selected['name'])."» انتخاب کنید:",
                 $this->buildBuyPlanKeyboard($user, (int)$selected['id'])
             );
             return;
@@ -981,7 +1004,52 @@ class TelegramWebhookController extends Controller
         }
 
         // 7) دریافت تعداد و ساخت اکانت
-        if ($s->state === self::STATE_BUY_COUNT) {
+        if (in_array($s->state, ['rename_lookup', 'rename_name', 'rename_confirm'], true)) {
+            $user = $s->panel_user_id ? User::find($s->panel_user_id) : null;
+            if (!$user) {
+                $this->resetSession($s);
+                $this->sendMsgKb($chatIdStr, 'لطفاً دوباره وارد شوید.', $this->buildMainMenu(false));
+                return;
+            }
+            if ($text === BotUsername::CANCEL) {
+                $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
+                $this->sendMsgKb($chatIdStr, 'تغییر نام کاربری لغو شد.', $this->buildMainMenu(true, $user));
+                return;
+            }
+            $data = $s->payload ?? [];
+            $account = $s->state === 'rename_lookup' ? $this->findV2UserByUsernameInput($text)
+                : DB::table('v2_user')->where('id', $data['id'])->where('email', $data['before'])->first();
+            if (!$account || ((int) $user->role !== 1 && !PanelAccountOwnership::unambiguous($account->email, $user))) {
+                $s->update(['state' => 'rename_lookup', 'payload' => null]);
+                $this->sendMsgKb($chatIdStr, '⛔️ کاربری با این نام کاربری یافت نشد.', $this->buildBackKeyboard());
+                return;
+            }
+            if ($s->state === 'rename_lookup') {
+                $s->update(['state' => 'rename_name', 'payload' => ['id' => $account->id, 'before' => $account->email]]);
+                $this->sendMsgKb($chatIdStr, BotUsername::prompt($account), $this->buildBackKeyboard());
+                return;
+            }
+            try {
+                if ($s->state === 'rename_name') {
+                    $data['email'] = BotUsername::propose($account, $text);
+                    $s->update(['state' => 'rename_confirm', 'payload' => $data]);
+                } elseif ($text === BotUsername::CONFIRM) {
+                    $result = BotUsername::change($account->id, $data['before'], $data['email'], $user);
+                    $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
+                    $this->sendMsgKb($chatIdStr, $result, $this->buildMainMenu(true, $user));
+                    return;
+                }
+                $this->sendMsgKb($chatIdStr, BotUsername::confirmation($account, $data['email']), [
+                    'keyboard' => [[BotUsername::CONFIRM, BotUsername::CANCEL]], 'resize_keyboard' => true,
+                ]);
+            } catch (\DomainException $e) {
+                $s->update(['state' => 'rename_name']);
+                $this->sendMsgKb($chatIdStr, '⚠️ '.e($e->getMessage()), $this->buildBackKeyboard());
+            }
+            return;
+        }
+
+        if (in_array($s->state, [self::STATE_BUY_COUNT, 'buy_username'], true)) {
             $user = $s->panel_user_id ? User::find($s->panel_user_id) : null;
 
             if (!$user) {
@@ -990,7 +1058,7 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
-            $count = $this->normalizePositiveInt($text);
+            $count = $s->state === 'buy_username' ? 1 : $this->normalizePositiveInt($text);
 
             if ($count < 1) {
                 $this->sendMsgKb(
@@ -1038,7 +1106,23 @@ class TelegramWebhookController extends Controller
                 }
             }
 
-            $this->sendMsg($chatIdStr, "⏳ در حال ساخت اکانت، لطفاً چند لحظه صبر کنید...");
+            $name = null;
+            if ($count === 1) {
+                $keyboard = ['keyboard' => [[BotUsername::AUTO], ['↩️ بازگشت به منو']], 'resize_keyboard' => true];
+                if ($s->state !== 'buy_username') {
+                    $s->update(['state' => 'buy_username']);
+                    $this->sendMsgKb($chatIdStr, BotUsername::ASK, $keyboard);
+                    return;
+                }
+                try {
+                    $email = BotUsername::requested($text, (string) $user->code);
+                    $name = $email ? explode('@', $email)[0] : null;
+                } catch (\DomainException $e) {
+                    $this->sendMsgKb($chatIdStr, '⚠️ '.e($e->getMessage()), $keyboard);
+                    return;
+                }
+            }
+            $this->sendMsg($chatIdStr, "⏳ در حال ساخت اکانت، لطفاً چند لحظه صبر کنید…");
 
             $result = app(PanelAccountActionService::class)->createAccountForPanelUser(
                 panelUser: $user,
@@ -1047,7 +1131,8 @@ class TelegramWebhookController extends Controller
                 tariffGroupId: $tariffGroupId,
                 volumeGb: $volumeGb,
                 downloadExcel: false,
-                operatorSource: 'telegram_bot'
+                operatorSource: 'telegram_bot',
+                customUsername: $name
             );
 
             $s->update([
@@ -1057,15 +1142,15 @@ class TelegramWebhookController extends Controller
             ]);
 
             if (empty($result['ok'])) {
-                $msgText = (string)($result['message'] ?? 'ساخت اکانت انجام نشد');
+                $msgText = (string)($result['message'] ?? "ساخت اکانت انجام نشد.\n\nلطفاً با پشتیبانی تماس بگیرید.");
 
                 if (!empty($result['insufficient_credit'])) {
-                    $msgText = "اعتبار شما کافی نیست\nپس از افزایش اعتبار مجدداً تلاش کنید";
+                    $msgText = BotAccountMessages::insufficientCredit($result);
                 }
 
                 $this->sendMsgKb(
                     $chatIdStr,
-                    "⛔️ {$msgText}",
+                    "⛔️ ".(($result['insufficient_credit'] ?? false) ? $msgText : e($msgText)),
                     $this->buildMainMenu(true, $user)
                 );
                 return;
@@ -1104,15 +1189,14 @@ class TelegramWebhookController extends Controller
             if (!$v2User) {
                 $this->sendMsgKb(
                     $chatIdStr,
-                    "⛔️ کاربر با این نام کاربری پیدا نشد\n\nنام کاربری را دوباره وارد کنید:",
+                    "⛔️ کاربری با این نام کاربری یافت نشد.\n\nلطفاً نام کاربری اکانت را دوباره وارد کنید.",
                     $this->buildBackKeyboard()
                 );
                 return;
             }
 
             if ((int)($user->role ?? 2) !== 1) {
-                $panelCode = strtolower((string)($user->code ?? ''));
-                if ($panelCode !== '' && !str_contains(strtolower($email), $panelCode)) {
+                if (!PanelAccountOwnership::unambiguous($email, $user)) {
                     $this->sendMsgKb(
                         $chatIdStr,
                         "⛔️ کاربری یافت نشد",
@@ -1123,6 +1207,12 @@ class TelegramWebhookController extends Controller
                 }
             }
 
+            $reservation = app(\App\Services\SubscriptionReservationService::class)->current((int) $v2User->id);
+            if ($reservation) {
+                $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
+                $this->sendMsgKb($chatIdStr, BotAccountMessages::alreadyReserved($v2User, $reservation), $this->buildMainMenu(true, $user));
+                return;
+            }
             $payload = $s->payload ?: [];
             $payload['target_email'] = $email;
 
@@ -1187,7 +1277,7 @@ class TelegramWebhookController extends Controller
 
             $this->sendMsgKb(
                 $chatIdStr,
-                "مدت تمدید را برای طرح «{$selected['name']}» انتخاب کنید:",
+                "مدت تمدید را برای طرح «".BotAccountMessages::display($selected['name'])."» انتخاب کنید:",
                 $this->buildRenewPlanKeyboard((int)$selected['id'], $this->findV2UserByEmailSafe((string) ($s->payload['target_email'] ?? '')))
             );
             return;
@@ -1224,7 +1314,7 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
-            $this->sendMsg($chatIdStr, "⏳ در حال تمدید اکانت، لطفاً چند لحظه صبر کنید...");
+            $this->sendMsg($chatIdStr, "⏳ در حال تمدید اکانت، لطفاً چند لحظه صبر کنید…");
 
             $result = app(PanelAccountActionService::class)->renewAccountForPanelUser(
                 panelUser: $user,
@@ -1241,15 +1331,20 @@ class TelegramWebhookController extends Controller
             ]);
 
             if (empty($result['ok'])) {
-                $msgText = (string)($result['message'] ?? 'تمدید انجام نشد');
-
+                $msgText = e((string) ($result['message'] ?? ''));
+                $account = $this->findV2UserByEmailSafe($email);
                 if (!empty($result['insufficient_credit'])) {
-                    $msgText = "اعتبار شما کافی نیست\nپس از افزایش اعتبار مجدداً تلاش کنید";
+                    $msgText = BotAccountMessages::insufficientCredit($result);
+                } elseif ($account && ($reserve = app(\App\Services\SubscriptionReservationService::class)->current((int) $account->id))) {
+                    $this->sendMsgKb($chatIdStr, BotAccountMessages::alreadyReserved($account, $reserve), $this->buildMainMenu(true, $user));
+                    return;
+                } elseif ($account) {
+                    $msgText = "تمدید اکانت انجام نشد.\n\n".BotAccountMessages::identity($account)
+                        ."\n\n".($msgText ? $msgText."\n\n" : '').'لطفاً مجدداً تلاش کنید یا با پشتیبانی تماس بگیرید.';
                 }
-
                 $this->sendMsgKb(
                     $chatIdStr,
-                    "⛔️ {$msgText}",
+                    "⛔️ ".$msgText,
                     $this->buildMainMenu(true, $user)
                 );
                 return;
@@ -1289,15 +1384,14 @@ class TelegramWebhookController extends Controller
             if (!$v2User) {
                 $this->sendMsgKb(
                     $chatIdStr,
-                    "⛔️ کاربر با این نام کاربری پیدا نشد\n\nنام کاربری را دوباره وارد کنید:",
+                    "⛔️ کاربری با این نام کاربری یافت نشد.\n\nلطفاً نام کاربری اکانت را دوباره وارد کنید.",
                     $this->buildBackKeyboard()
                 );
                 return;
             }
 
             if ((int)($user->role ?? 2) !== 1) {
-                $panelCode = strtolower((string)($user->code ?? ''));
-                if ($panelCode !== '' && !str_contains(strtolower($email), $panelCode)) {
+                if (!PanelAccountOwnership::unambiguous($email, $user)) {
                     $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
 
                     $this->sendMsgKb(
@@ -1309,6 +1403,11 @@ class TelegramWebhookController extends Controller
                 }
             }
 
+            if (($v2User->service_type ?? '') === 'smartdns') {
+                $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
+                $this->sendMsgKb($chatIdStr, "ℹ️ ترافیک سرویس Smart DNS نامحدود است.\n\nنیازی به خرید ترافیک اضافه نیست.", $this->buildMainMenu(true, $user));
+                return;
+            }
             $payload = $s->payload ?: [];
             $payload['target_email'] = $email;
 
@@ -1349,18 +1448,16 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
-            $s->update([
-                'state' => self::STATE_TRAFFIC_GB,
-                'payload' => $payload,
-            ]);
+            if ($hasNoTrafficReset) {
+                $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
+                $this->sendMsgKb($chatIdStr, '⚠️ خرید ترافیک اضافه برای این طرح فعال نیست؛ از گزینه «🔄 تمدید اکانت» استفاده کنید.', $this->buildMainMenu(true, $user));
+                return;
+            }
 
-            $this->sendMsgKb(
-                $chatIdStr,
-                $this->formatV2UserSummary($v2User) . "\n\n" .
-                $trafficWarning . "\n\n" .
-                "مقدار ترافیک را به گیگ وارد کنید:",
-                $this->buildBackKeyboard()
-            );
+            $s->update(['state' => self::STATE_TRAFFIC_GB, 'payload' => $payload]);
+            $price = app(\App\Services\PanelPricingService::class)->quoteUnitPrice((int) $user->id, 'gig', $payload['tariff_group_id'] ?: null);
+            $this->sendMsgKb($chatIdStr, \App\Services\UserBot\BotOrderMessages::trafficPrompt(
+                $v2User, $price, '⚠️ خرید ترافیک اضافه باعث تمدید اعتبار اکانت نمی‌شود.'), $this->buildBackKeyboard());
             return;
         }
 
@@ -1448,7 +1545,7 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
-            $this->sendMsg($chatIdStr, "⏳ در حال افزودن ترافیک، لطفاً چند لحظه صبر کنید...");
+            $this->sendMsg($chatIdStr, "⏳ در حال افزودن ترافیک، لطفاً چند لحظه صبر کنید…");
 
             $tariffGroupId = (int) ($payload['tariff_group_id'] ?? 0) ?: null;
 
@@ -1470,12 +1567,12 @@ class TelegramWebhookController extends Controller
                 $msgText = (string)($result['message'] ?? 'خرید ترافیک انجام نشد');
 
                 if (!empty($result['insufficient_credit'])) {
-                    $msgText = "اعتبار شما کافی نیست\nپس از افزایش اعتبار مجدداً تلاش کنید";
+                    $msgText = BotAccountMessages::insufficientCredit($result);
                 }
 
                 $this->sendMsgKb(
                     $chatIdStr,
-                    "⛔️ {$msgText}",
+                    "⛔️ ".(($result['insufficient_credit'] ?? false) ? $msgText : e($msgText)),
                     $this->buildMainMenu(true, $user)
                 );
                 return;
@@ -1494,27 +1591,12 @@ class TelegramWebhookController extends Controller
 
             $trafficGroupName = trim((string) ($payload['tariff_group_name'] ?? ''));
 
-            $trafficText = "✅ ترافیک با موفقیت اضافه شد\n\n" .
-                ($isVolumeMode && $trafficGroupName !== '' ? "طرح: <b>" . e($trafficGroupName) . "</b>\n" : "") .
-                "ترافیک افزوده‌شده: {$gb} گیگ\n\n" .
-                $trafficDoneNote .
-                ($v2User ? $this->formatV2UserSummary($v2User, true) : "نام کاربری: <code>{$email}</code>");
-
+            $trafficText = $v2User ? BotAccountMessages::trafficAdded($v2User, $gb, $isVolumeMode, $trafficDoneNote)
+                : "✅ ترافیک با موفقیت اضافه شد";
             if (!empty($result['reserved']) && $v2User) {
-                $trafficText = \App\Services\BotAccountMessages::renewal($v2User, $result, $trafficGroupName);
+                $trafficText = BotAccountMessages::renewal($v2User, $result, $trafficGroupName);
             }
-            $mainMenu = $this->buildMainMenu(true, $user);
-
-            if ($v2User && !empty($v2User->token) && \App\Services\SubscriptionServiceType::of($v2User) === 'v2ray' && empty($result['reserved'])) {
-                $this->sendQrPhotoKb(
-                    $chatIdStr,
-                    $this->buildSubscribeUrl((string) $v2User->token),
-                    $trafficText,
-                    $mainMenu
-                );
-            } else {
-                $this->sendMsgKb($chatIdStr, $trafficText, $mainMenu);
-            }
+            $this->sendMsgKb($chatIdStr, $trafficText, $this->buildMainMenu(true, $user));
             return;
         }
 
@@ -1539,15 +1621,14 @@ class TelegramWebhookController extends Controller
             if (!$v2User) {
                 $this->sendMsgKb(
                     $chatIdStr,
-                    "⛔️ کاربر با این نام کاربری پیدا نشد\n\nنام کاربری را دوباره وارد کنید:",
+                    "⛔️ کاربری با این نام کاربری یافت نشد.\n\nلطفاً نام کاربری اکانت را دوباره وارد کنید.",
                     $this->buildBackKeyboard()
                 );
                 return;
             }
 
             if ((int)($user->role ?? 2) !== 1) {
-                $panelCode = strtolower((string)($user->code ?? ''));
-                if ($panelCode !== '' && !str_contains(strtolower($email), $panelCode)) {
+                if (!PanelAccountOwnership::unambiguous($email, $user)) {
                     $s->update(['state' => self::STATE_LOGGED_IN, 'payload' => null]);
 
                     $this->sendMsgKb(
@@ -1620,7 +1701,7 @@ class TelegramWebhookController extends Controller
                     ],
                 ]);
 
-                $this->sendMsgKb($chatIdStr, "مبلغ شارژ کیف پول را انتخاب کنید:", $this->buildWalletAmountKeyboard());
+                $this->sendMsgKb($chatIdStr, PartnerCampaignBot::picker($user->id, 'card'), $this->buildWalletAmountKeyboard());
                 return;
             }
 
@@ -1654,7 +1735,7 @@ class TelegramWebhookController extends Controller
                     ],
                 ]);
 
-                $this->sendMsgKb($chatIdStr, "مبلغ شارژ کیف پول را انتخاب کنید:", $this->buildWalletAmountKeyboard());
+                $this->sendMsgKb($chatIdStr, PartnerCampaignBot::picker($user->id, 'crypto'), $this->buildWalletAmountKeyboard());
                 return;
             }
 
@@ -1742,7 +1823,7 @@ class TelegramWebhookController extends Controller
 
                 $paymentMsg = $this->sendMsgKbResult(
                     $chatIdStr,
-                    "📌 اطلاعات واریز:\n\n" .
+                    PartnerCampaignBot::payment($user->id, $amount) . "📌 اطلاعات واریز:\n\n" .
                     "مبلغ: <code>" . number_format($amount) . " تومان</code>\n" .
                     "شماره کارت: <code>&#8206;{$formattedCard}&#8206;</code>\n" .
                     "نام صاحب کارت: " . e((string)($card->name ?? '')) . "\n\n" .
@@ -1829,15 +1910,6 @@ class TelegramWebhookController extends Controller
             }
 
             $this->createTelegramCryptoTopup($chatIdStr, $s, $user, $amount, $option->asset, $option->network);
-            return;
-        }
-
-        if ($s->state === self::STATE_WALLET_TOPUP_RECEIPT) {
-            $this->sendMsgKb(
-                $chatIdStr,
-                "لطفاً عکس یا فایل رسید را ارسال کنید",
-                $this->buildBackKeyboard()
-            );
             return;
         }
 
@@ -2318,12 +2390,14 @@ class TelegramWebhookController extends Controller
     {
         $keys = $this->renewalPlanKeys((int) $tariffGroupId, $account);
 
+        $limits = app(TariffConnectionPolicy::class)->limitsForGroups([(int) $tariffGroupId])[$tariffGroupId] ?? [];
+        $showLimits = TariffConnectionPolicy::commonLabel($limits, $keys) === null;
         $rows = [];
 
         foreach ($keys as $key) {
-            $rows[] = [
-                ['text' => $this->renewPlanButtonText($key)]
-            ];
+            $label = $this->renewPlanButtonText($key);
+            if ($showLimits && array_key_exists($key, $limits)) $label .= ' / ' . TariffConnectionPolicy::label($limits[$key]);
+            $rows[] = [['text' => TariffConnectionPolicy::displayLabel($label)]];
         }
 
         $rows[] = [['text' => '↩️ بازگشت به منو']];
@@ -2349,7 +2423,7 @@ class TelegramWebhookController extends Controller
 
     protected function detectRenewPlanKeyFromText(string $text): ?string
     {
-        return match ($text) {
+        return match (TariffConnectionPolicy::withoutLabel($text)) {
             '📅 تمدید یک‌ماهه' => '1m',
             '📅 تمدید سه‌ماهه' => '3m',
             '📅 تمدید شش‌ماهه' => '6m',
@@ -2426,26 +2500,9 @@ class TelegramWebhookController extends Controller
 
     protected function deliverAccount(string $chatId, object $account, string $text, array $keyboard, bool $profiles = true): void
     {
-        $type = \App\Services\SubscriptionServiceType::of($account);
-        if ($type === 'anyconnect') {
-            $this->sendMsgKb($chatId, $text, $keyboard);
-            return;
-        }
-        if ($type !== 'wireguard') {
-            $this->sendQrPhotoKb($chatId, $this->buildSubscribeUrl((string) $account->token), $text, $keyboard);
-            return;
-        }
         $bot = new \App\Services\UserBot\UserBotTelegram((string) TelegramConfig::token());
-        $bot->sendMessage($chatId, $text, $keyboard);
-        if (!$profiles) return;
-        try { $bot->sendWireGuardProfiles($chatId, $account, $keyboard); }
-        catch (\Throwable $e) {
-            report($e);
-            $message = $e instanceof \Symfony\Component\HttpKernel\Exception\HttpException
-                ? ($e->getMessage() ?: 'پروفایل فعال نیست.')
-                : 'ارسال پروفایل‌ها کامل نشد؛ از اطلاعات کاربر دوباره تلاش کنید.';
-            $bot->sendMessage($chatId, e($message), $keyboard);
-        }
+        $bot->sendAccount($chatId, $account, $this->buildSubscribeUrl((string) $account->token),
+            $text, $keyboard, partner: true, profiles: $profiles);
     }
 
     protected function formatRemainingTime(?int $expiredAt): string
@@ -2654,13 +2711,15 @@ class TelegramWebhookController extends Controller
             $ext = $fileInfo['ext'] ?: 'bin';
             $path = "receipts/{$wr->id}.{$ext}";
 
-            Storage::disk('public')->put($path, $content);
+            if (!Storage::disk('public')->put($path, $content)) {
+                $wr->delete();
+                $this->sendMsgKb($chatIdStr, "⛔️ ذخیره رسید انجام نشد. لطفاً دوباره تلاش کنید", $this->buildBackKeyboard());
+                return;
+            }
 
             $wr->path = $path;
             $wr->status = 'submitted';
             $wr->save();
-
-            $this->deletePendingWalletPaymentMessage($s);
 
             $before = (int) DB::table('panel_users')->where('id', (int)$user->id)->value('credit');
 
@@ -2715,6 +2774,7 @@ class TelegramWebhookController extends Controller
                 }
             } catch (\Throwable $e) {}
 
+            $this->deletePendingWalletPaymentMessage($s);
             $s->update([
                 'state' => self::STATE_LOGGED_IN,
                 'payload' => null,
@@ -2795,7 +2855,11 @@ class TelegramWebhookController extends Controller
 
             $ext = $fileInfo['ext'] ?: 'bin';
             $path = "receipts/{$wr->id}.{$ext}";
-            Storage::disk('public')->put($path, $content);
+            if (!Storage::disk('public')->put($path, $content)) {
+                $wr->delete();
+                $this->sendMsgKb($chatIdStr, "⛔️ ذخیره رسید انجام نشد. لطفاً دوباره تلاش کنید", $this->buildBackKeyboard());
+                return;
+            }
 
             $result = DB::transaction(function () use ($wr, $user, $cardTopupId, $path) {
                 $lockedTopup = PanelWalletCardTopup::query()->whereKey($cardTopupId)->where('user_id', (int)$user->id)->lockForUpdate()->first();
@@ -2940,7 +3004,7 @@ class TelegramWebhookController extends Controller
 
             $this->sendMsgKb(
                 $chatIdStr,
-                "✅ رسید شما ثبت و برای بررسی ارسال شد\n\nشماره رسید: <code>{$wr->id}</code>\nمبلغ: " . number_format((int)$topup->amount_irt) . " تومان",
+                "✅ رسید شما ثبت و برای بررسی ارسال شد\n\nشماره رسید: <code>{$wr->id}</code>\nمبلغ: " . number_format((int)$topup->amount_irt) . " تومان\n\n⏱ تأیید رسید شما ممکن است تا ۳۰ دقیقه زمان ببرد.",
                 $this->buildMainMenu(true, $user)
             );
         } catch (\Throwable $e) {
@@ -3152,21 +3216,10 @@ class TelegramWebhookController extends Controller
             ? '🟠 رسید ثبت شده؛ در انتظار بررسی'
             : '🟡 در انتظار پرداخت';
 
-        $payableAmountRials = (int)$topup->payable_amount_irt * 10;
-
-        $msg =
-            ($existing
-                ? "⚠️ شما یک پرداخت کارت‌به‌کارت فعال دارید:\n\n"
-                : "⚡ تأیید آنی پرداخت کارت‌به‌کارت\n\n")
+        $msg = ($existing ? "⚠️ شما یک پرداخت کارت‌به‌کارت فعال دارید:\n\n" : '')
             . "وضعیت: {$statusText}\n\n"
-            . "مبلغ شارژ کیف پول:\n"
-            . "<b>" . number_format((int)$topup->amount_irt) . " تومان</b>\n\n"
-            . "━━━━━━━━━━━━━━━\n\n"
-            . "⚡ <b>تأیید آنی پرداخت</b>\n\n"
-            . "💵 مبلغ دقیق قابل پرداخت: <b><code>"
-            . $payableAmountRials
-            . "</code> ریال</b>\n\n"
-            . "📌 برای کپی مبلغ دقیق، فقط روی عدد بزنید.\n"
+            . PartnerCampaignBot::payment($user->id, $topup->amount_irt, $topup)
+            . BotOrderMessages::instantPayment((int) $topup->payable_amount_irt)."\n"
             . "\n━━━━━━━━━━━━━━━\n\n"
             . "💳 شماره کارت:\n"
             . "<code>{$digits}</code>\n\n"
@@ -3178,13 +3231,11 @@ class TelegramWebhookController extends Controller
         if ($receipt) {
             $msg .=
                 "🧾 رسید شما قبلاً ثبت شده و در انتظار بررسی است.\n"
-                . "تا مشخص شدن نتیجه، امکان تغییر مبلغ یا لغو این پرداخت وجود ندارد.";
+                . "تا مشخص شدن نتیجه، امکان تغییر مبلغ یا لغو این پرداخت وجود ندارد.\n\n⏱ تأیید رسید شما ممکن است تا ۳۰ دقیقه زمان ببرد.";
         } else {
             $msg .=
-                "✅ با واریز مبلغ دقیق قابل پرداخت، نیازی به ارسال رسید نیست و پرداخت شما آنی تأیید خواهد شد.\n\n"
-                . "⏳ اگر تا ۵ دقیقه پس از واریز، پرداخت به‌صورت خودکار تأیید نشد، تصویر رسید را ارسال کنید.\n\n"
-                . "🧾 اگر مبلغ اصلی شارژ کیف پول را واریز کردید، ارسال رسید الزامی است.\n\n"
-                . "⏱ تأیید رسید شما ممکن است تا ۳۰ دقیقه زمان ببرد.";
+                "✅ با واریز مبلغ دقیق، نیازی به ارسال رسید نیست و کیف پول شما به‌صورت خودکار شارژ می‌شود.\n\n"
+                . "⚠️ اگر تا ۵ دقیقه پس از پرداخت، کیف پول شما شارژ نشد، تصویر رسید را ارسال کنید.";
         }
 
         $keyboard = ['inline_keyboard' => []];
@@ -3319,6 +3370,7 @@ class TelegramWebhookController extends Controller
 
         $msg =
             ($existing ? "⚠️ شما یک سفارش رمزارزی فعال دارید:\n\n" : "💲 سفارش پرداخت رمزارزی ایجاد شد:\n\n") .
+            PartnerCampaignBot::payment($user->id, $topup->amount_irt, $topup, 'crypto') .
             "وضعیت: در انتظار پرداخت\n" .
             "مبلغ شارژ پنل: " . number_format((int)$topup->amount_irt) . " تومان\n" .
             "\n\n━━━━━━━━━━━━━━━\n\n" . 
@@ -3418,19 +3470,23 @@ class TelegramWebhookController extends Controller
         // Reply keyboards send their visible text back. Keep IDs in the session,
         // and qualify duplicate names without exposing database identifiers.
         $names = array_count_values(array_column($groups, 'name'));
+        $limits = in_array($action, ['buy', 'renew'], true)
+            ? app(TariffConnectionPolicy::class)->limitsForGroups(array_column($groups, 'id')) : [];
         $labels = [];
         foreach ($groups as $group) {
-            $label = '📁 ' . $group['name'];
+            $label = '📁 ' . JalaliDateFormatter::persianDigits($group['name']);
             if ($names[$group['name']] > 1) {
                 $service = \App\Services\SubscriptionServiceType::label($group['service_type'] ?? 'v2ray');
                 $label .= ' — ' . $service . '، ' . (($group['type'] ?? 'time') === 'volume' ? 'حجمی' : 'زمانی');
             }
-            $duration = match (true) {
-                $action === 'buy' && $group['type'] === 'time' => PurchasePlanDuration::label([$this->singleAccountPurchaseKey((int) $group['id'])]),
-                $action === 'renew' => PurchasePlanDuration::label($group['renewal_keys']),
-                default => null,
+            $keys = match ($action) {
+                'buy' => $group['type'] === 'time' ? $this->buyPlanKeys($group['id']) : ['volume_gig'],
+                'renew' => $group['renewal_keys'],
+                default => [],
             };
-            $labels[] = $duration === null ? $label : $label . ' / ' . $duration;
+            $duration = PurchasePlanDuration::label($keys);
+            $limit = TariffConnectionPolicy::commonLabel($limits[$group['id']] ?? [], $keys);
+            $labels[] = $label . ($duration === null ? '' : ' / ' . $duration) . ($limit === null ? '' : ' / ' . $limit);
         }
         $counts = array_count_values($labels);
         $ordinals = [];
@@ -3449,7 +3505,7 @@ class TelegramWebhookController extends Controller
                 $label = $base . ' (گزینه ' . JalaliDateFormatter::persianDigits((string) $ordinals[$base]) . ')';
             }
             $options[$label] = (int) $group['id'];
-            $rows[] = [['text' => $label]];
+            $rows[] = [['text' => TariffConnectionPolicy::displayLabel($label)]];
         }
         if ($session) {
             $payload = $session->payload ?: [];
@@ -3556,7 +3612,7 @@ class TelegramWebhookController extends Controller
                 ->where('pp.tariff_group_id', $group['id'])->where('pp.enable', 1)->whereIn('pp.plan_key', $keys)->select('p.*')->get();
             foreach ($plans as $plan) {
                 $type = \App\Services\SubscriptionServiceType::of($plan);
-                if ($serviceType && $type !== $serviceType) continue;
+                if ($serviceType && BotAccountMessages::serviceOption($type) !== BotAccountMessages::serviceOption($serviceType)) continue;
                 if (!\App\Services\SubscriptionServiceType::available($plan)) continue;
                 if ($account) {
                     try { \App\Services\SubscriptionServiceType::same($account, (int) $plan->id); }
@@ -3567,8 +3623,9 @@ class TelegramWebhookController extends Controller
                 break;
             }
         }
-        usort($eligible, fn ($a, $b) => (['v2ray' => 0, 'wireguard' => 1, 'anyconnect' => 2][$a['service_type']] ?? 2)
-            <=> (['v2ray' => 0, 'wireguard' => 1, 'anyconnect' => 2][$b['service_type']] ?? 2));
+        $order = array_flip(array_keys(BotAccountMessages::SERVICE_OPTIONS));
+        usort($eligible, fn ($a, $b) => ($order[BotAccountMessages::serviceOption($a['service_type'])] ?? PHP_INT_MAX)
+            <=> ($order[BotAccountMessages::serviceOption($b['service_type'])] ?? PHP_INT_MAX));
         return $eligible;
     }
 
@@ -3602,7 +3659,7 @@ class TelegramWebhookController extends Controller
         $selection = $session?->payload['tariff_group_selection'] ?? null;
         if ($selection !== null) {
             if (($selection['context'] ?? null) !== [$action, $groupTypeFilter, $serviceType, (int) ($account->id ?? 0)]) return null;
-            $id = $selection['options'][$text] ?? null;
+            $id = $selection['options'][$text] ?? $selection['options'][TariffConnectionPolicy::withoutDirection($text)] ?? null;
             foreach ($groups as $group) {
                 if ($id !== null && (int) $group['id'] === (int) $id) return $group;
             }
@@ -3813,12 +3870,14 @@ class TelegramWebhookController extends Controller
     {
         $keys = $this->buyPlanKeys((int) $tariffGroupId);
 
+        $limits = app(TariffConnectionPolicy::class)->limitsForGroups([(int) $tariffGroupId])[$tariffGroupId] ?? [];
+        $showLimits = TariffConnectionPolicy::commonLabel($limits, $keys) === null;
         $rows = [];
 
         foreach ($keys as $key) {
-            $rows[] = [
-                ['text' => $this->buyPlanButtonText($key)]
-            ];
+            $label = $this->buyPlanButtonText($key);
+            if ($showLimits && array_key_exists($key, $limits)) $label .= ' / ' . TariffConnectionPolicy::label($limits[$key]);
+            $rows[] = [['text' => TariffConnectionPolicy::displayLabel($label)]];
         }
         $rows[] = [['text' => '↩️ بازگشت به منو']];
 
@@ -3844,7 +3903,7 @@ class TelegramWebhookController extends Controller
 
     protected function detectBuyPlanKeyFromText(string $text): ?string
     {
-        return match ($text) {
+        return match (TariffConnectionPolicy::withoutLabel($text)) {
             '⌛️ اکانت تست' => 'test',
             '📅 اکانت یک‌ماهه' => '1m',
             '📅 اکانت سه‌ماهه' => '3m',
@@ -3858,56 +3917,7 @@ class TelegramWebhookController extends Controller
     // منوی اصلی چسبیده (Reply Keyboard) — وقتی لاگین است فقط «خروج»، وقتی نیست فقط «ورود»
     protected function buildMainMenu(bool $loggedIn, ?User $user = null): array
     {
-        if (!$loggedIn) {
-            return [
-                'keyboard' => [
-                    [ ['text' => '🔐 ورود'] ],
-                ],
-                'resize_keyboard'   => true,
-                'one_time_keyboard' => false,
-                'is_persistent'     => true,
-            ];
-        }
-
-        $role = (int)($user->role ?? 2);
-        $isAdmin = $role === 1;
-        $partnerPlanType = $user->partner_plan_type ?? 'time';
-        $isVolumePartner = !$isAdmin && $partnerPlanType === 'volume';
-        $isBothPartner = !$isAdmin && $partnerPlanType === 'both';
-
-        if ($isAdmin) {
-            $keyboard = [
-                [ ['text' => '🛒 خرید اکانت جدید'] ],
-                [ ['text' => '🔁 تمدید اکانت'], ['text' => '➕ خرید ترافیک'] ],
-                [ ['text' => '👤 اطلاعات کاربر'] ],
-                [ ['text' => '🧾 رسیدهای بررسی‌ نشده'] ],
-                [ ['text' => '📣 ارسال پیام گروهی'] ],
-                [ ['text' => '🚪 خروج'] ],
-            ];
-        } elseif ($isVolumePartner) {
-            $keyboard = [
-                [ ['text' => '🛒 خرید اکانت جدید'] ],
-                [ ['text' => '➕ خرید ترافیک'] ],
-                [ ['text' => '👤 اطلاعات کاربر'], ['text' => '💰 اعتبار کیف پول'] ],
-                [ ['text' => '💳 شارژ کیف پول'] ],
-                [ ['text' => '🚪 خروج'] ],
-            ];
-        } else {
-            $keyboard = [
-                [ ['text' => '🛒 خرید اکانت جدید'] ],
-                [ ['text' => '🔁 تمدید اکانت'], ['text' => '➕ خرید ترافیک اضافه'] ],
-                [ ['text' => '👤 اطلاعات کاربر'], ['text' => '💰 اعتبار کیف پول'] ],
-                [ ['text' => '💳 شارژ کیف پول'] ],
-                [ ['text' => '🚪 خروج'] ],
-            ];
-        }
-
-        return [
-            'keyboard' => $keyboard,
-            'resize_keyboard'   => true,
-            'one_time_keyboard' => false,
-            'is_persistent'     => true,
-        ];
+        return \App\Services\PartnerBotMenu::build($loggedIn, $user);
     }
 
     private function resolvePartnerBotBscStartBlock(): ?int

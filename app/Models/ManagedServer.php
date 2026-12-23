@@ -8,6 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ManagedServer extends Model
 {
+    // Never automatically accept a replacement key for a delayed removal.
+    public bool $requirePinnedHostKey = false;
+
     protected $table = 'speedbox_managed_servers';
     protected $guarded = ['id'];
     protected $hidden = ['password', 'private_key', 'private_key_passphrase', 'reverse_ssh_port', 'operator_firewall'];

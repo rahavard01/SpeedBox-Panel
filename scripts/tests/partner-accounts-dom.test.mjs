@@ -11,7 +11,7 @@ for (const mobile of [false, true]) {
   win.fetch = async () => ({ json: async () => ({}) }); win.AbortController = AbortController;
   Object.defineProperty(win, 'innerWidth', { value: mobile ? 375 : 1280 });
   const ui = await loadSourceUi(dom);
-  const { createApp: testCreateApp, ref, createElementVNode: b, openBlock: k, createElementBlock: x, nextTick } = ui.Vue;
+  const { createApp: testCreateApp, ref, createElementVNode: b, nextTick } = ui.Vue;
   const { speedboxCreatePartnerAccounts, http, formatBytes: amount } = ui;
   let transactions, requests = 0, reject = false, delayed, refreshRows;
   http.post = async (_url, { ids }) => ({ data: { data: ids.map(id => ({ id, online_count: 1, device_limit: 2 })) } });
@@ -26,7 +26,7 @@ for (const mobile of [false, true]) {
     const rows = ref([{ id: 11, email: 'demo@owner.com', device_limit: 2 }]);
     const ui = speedboxCreatePartnerAccounts({ rows: () => rows.value, transactionHistory: row => { transactions = row; } });
     refreshRows = () => { rows.value[0].device_limit = 4; };
-    return () => { k(); return x('div', null, [ui.view(), b('div', { id: 'badge' }, [ui.onlineBadge(rows.value[0])]), ui.historyButton(rows.value[0], mobile)]); };
+    return () => { return b('div', null, [ui.view(), b('div', { id: 'badge' }, [ui.onlineBadge(rows.value[0])]), ui.historyButton(rows.value[0], mobile)]); };
   } };
   const app = testCreateApp(component); app.mount('#fixture');
   const flush = async () => { await Promise.resolve(); await nextTick(); await Promise.resolve(); await nextTick(); };
@@ -37,8 +37,8 @@ for (const mobile of [false, true]) {
   trigger().click(); await flush();
   assert.equal(win.document.querySelector('[role="dialog"]'), null, 'History trigger opens a menu without a modal');
   assert.equal(requests, 0, 'Opening menu does not fetch history');
-  assert.deepEqual([...win.document.querySelectorAll('[role="menuitem"]')].map(button => button.textContent), ['تاریخچه تراکنش‌ها', 'تاریخچه بازنشانی ترافیک']);
-  assert.equal(win.document.querySelectorAll('[role="menuitem"] i').length, 2);
+  assert.deepEqual([...win.document.querySelectorAll('[role="menuitem"]')].map(button => button.textContent), ['ویرایش نام کاربری', 'بازنشانی UUID و لینک اشتراک', 'تاریخچه تراکنش‌ها', 'تاریخچه بازنشانی ترافیک']);
+  assert.equal(win.document.querySelectorAll('[role="menuitem"] i').length, 4);
   assert.equal(trigger().getAttribute('aria-expanded'), 'true');
   assert.ok(parseFloat(win.document.querySelector('[role="menu"]').style.left) >= 12);
   assert.equal(win.document.querySelector('[role="menu"]').style.width, '205px', 'History menu matches admin width');
@@ -55,14 +55,14 @@ for (const mobile of [false, true]) {
   assert.equal(dialog.querySelector('.reset-summary dd').textContent, '۳'); assert.equal(dialog.querySelectorAll('.reset-summary dd').length, 3);
   assert.ok(dialog.querySelector('.reset-log-card').textContent.includes('دستی'));
   assert.ok(dialog.querySelector('.reset-log-card').textContent.includes(amount(1073741824)));
-  assert.deepEqual([...dialog.querySelectorAll('button')].map(button => button.textContent), ['بازگشت']);
+  assert.deepEqual([...dialog.querySelectorAll('button')].map(button => button.textContent), ['بستن']);
   assert.equal(win.document.body.style.overflow, 'hidden');
   dialog.querySelector('button').click(); await flush(); assert.equal(win.document.querySelector('[role="dialog"]'), null); assert.equal(win.document.body.style.overflow, '');
   reject = true; trigger().click(); await flush(); menuButton('تاریخچه بازنشانی ترافیک').click(); await flush();
   assert.ok(win.document.querySelector('[role="alert"]')); reject = false;
   [...win.document.querySelectorAll('button')].find(button => button.textContent === 'تلاش مجدد').click(); await flush();
   assert.equal(win.document.querySelector('[role="alert"]'), null);
-  [...win.document.querySelectorAll('button')].find(button => button.textContent === 'بازگشت').click(); await flush();
+  [...win.document.querySelectorAll('button')].find(button => button.textContent === 'بستن').click(); await flush();
   let release; delayed = new Promise(done => { release = done; });
   trigger().click(); await flush(); menuButton('تاریخچه بازنشانی ترافیک').click(); await flush();
   win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await flush();

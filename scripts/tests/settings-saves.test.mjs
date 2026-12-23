@@ -63,7 +63,7 @@ await save('userBot');
 assert.equal(writes().length, 1);
 assert.equal(writes()[0].url, '/user-bot/settings');
 assert.equal(writes()[0].body.is_enabled, false);
-assert.equal(writes()[0].body.help_ios, '');
+assert.ok(!('help_ios' in writes()[0].body));
 assert.ok(notifications.some(item => item.type === 'success' && item.message.includes('غیرفعال')));
 
 state.userBot.is_enabled = true;
@@ -71,10 +71,6 @@ await save('userBot');
 assert.equal(writes().length, 0);
 assert.ok(notifications[0].message.includes('توکن'));
 state.userBot.bot_token = 'test-token'; state.userBot.card_number = '1234-5678-9012-3456';
-await save('userBot');
-assert.equal(writes().length, 0);
-assert.ok(notifications[0].message.includes('راهنمای'));
-for (const field of ['help_ios', 'help_android', 'help_windows']) state.userBot[field] = 'Guide';
 await save('userBot');
 assert.equal(writes().length, 0);
 assert.ok(notifications[0].message.includes('قیمت'));
@@ -95,10 +91,10 @@ reset(); await component.toggleUserBotCryptoOption(state.userBot.crypto_options[
 assert.equal(state.userBot.crypto_options[0].enabled, true);
 assert.equal(notifications[0].message, 'Wallet error');
 state.userBot.is_enabled = true;
-rejectNext = { response: { data: { errors: { help_ios: ['Guide error'] } } } };
+rejectNext = { response: { data: { errors: { bot_token: ['Token error'] } } } };
 reset(); await component.toggleUserBotSetting('is_enabled');
 assert.equal(state.userBot.is_enabled, false);
-assert.equal(notifications[0].message, 'Guide error');
+assert.equal(notifications[0].message, 'Token error');
 
 // Server field errors must be surfaced; a failed save releases the busy flag.
 rejectNext = { response: { data: { message: 'Generic error', errors: { field: ['Specific field error'] } } } };

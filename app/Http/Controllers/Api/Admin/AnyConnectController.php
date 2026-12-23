@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Controller;
 use App\Jobs\SyncAnyConnect;
 use App\Models\{AnyConnectInstance, ManagedServer, VpnOperation};
-use App\Services\{AnyConnectCertificate, AnyConnectNetwork, AnyConnectService, WireGuardService};
+use App\Services\{AnyConnectCertificate, AnyConnectNetwork, AnyConnectService, VpnTransferService, WireGuardService};
 use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\Facades\{Cache, DB};
 use Illuminate\Support\Str;
@@ -15,7 +15,14 @@ final class AnyConnectController extends Controller
 {
     public function index(): JsonResponse
     {
-        return response()->json(['data' => VpnOperation::attachLatest('anyconnect', AnyConnectInstance::withCount('accounts')->withSum('accounts as online_sessions', 'online')->orderBy('name')->get())])->header('Cache-Control', 'no-store');
+        $instances = AnyConnectInstance::withCount(['accounts', 'accounts as users_online' => fn ($q) => $q->where('online', '>', 0)])
+            ->withSum('accounts as online_sessions', 'online')->orderBy('name')->get();
+        foreach ($instances as $instance) {
+            $instance->capacity = str_ends_with($instance->network, '/20') ? 4000 : 240;
+            $instance->connections = $instance->enabled && $instance->status === 'ready'
+                && $instance->last_synced_at?->gt(now()->subSeconds(20)) ? (int) $instance->online_sessions : null;
+        }
+        return response()->json(['data' => VpnOperation::attachLatest('anyconnect', $instances)])->header('Cache-Control', 'no-store');
     }
 
     public function operations(Request $request, int $instance): JsonResponse
@@ -51,7 +58,10 @@ final class AnyConnectController extends Controller
     public function update(Request $request, AnyConnectInstance $instance): JsonResponse
     {
         $data = $request->validate(['name' => 'required|string|max:100', 'dns' => 'required|array|min:1|max:3',
-            'dns.*' => 'ipv4', 'mtu' => 'required|integer|min:1280|max:1500']);
+            'dns.*' => 'ipv4', 'mtu' => 'required|integer|min:1280|max:1500',
+            'managed_server_id' => 'sometimes|required|integer|exists:speedbox_managed_servers,id',
+            'ingress_server_id' => 'sometimes|nullable|integer|different:managed_server_id|exists:speedbox_managed_servers,id',
+        ]);
         $lock = Cache::lock('anyconnect:sync:'.$instance->id, 20);
         abort_unless($lock->get(), 422, 'عملیات سرویس هنوز در حال اجراست.');
         try {
@@ -63,6 +73,11 @@ final class AnyConnectController extends Controller
                 if ($certificate !== $row->certificate_config) {
                     $data['certificate_config'] = $certificate;
                 }
+                $data += ['managed_server_id' => $row->managed_server_id, 'ingress_server_id' => $row->ingress_server_id];
+                if (VpnTransferService::routeChanged($row, $data)) {
+                    app(VpnTransferService::class)->enqueue('anyconnect', $row, $data, $request->boolean('offline_recovery'));
+                    return false;
+                }
                 $row->update($data);
                 if ($row->enabled) VpnOperation::record('anyconnect', $row->id, 'sync');
 
@@ -72,7 +87,8 @@ final class AnyConnectController extends Controller
             $lock->release();
         }
         if ($sync) SyncAnyConnect::dispatch($instance->id);
-        return response()->json(['data' => $instance->refresh()]);
+        return response()->json(['data' => $instance->refresh()],
+            VpnOperation::transferPending('anyconnect', $instance->id) ? 202 : 200);
     }
 
     public function action(Request $request, AnyConnectInstance $instance): JsonResponse

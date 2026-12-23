@@ -22,7 +22,7 @@ $draft = [
 ];
 $check($policy->errors($draft) === [], 'Incomplete disabled bots must remain saveable.');
 $errors = $policy->errors(array_merge($draft, ['is_enabled' => true]));
-foreach (['bot_token', 'card_number', 'crypto_options', 'help_ios', 'help_android', 'help_windows', 'force_channel_join_chat', 'plans'] as $field) {
+foreach (['bot_token', 'card_number', 'crypto_options', 'force_channel_join_chat', 'plans'] as $field) {
     $check(isset($errors[$field]), 'Activation must require ' . $field);
 }
 $ready = [
@@ -30,10 +30,9 @@ $ready = [
     'bot_token' => 'test-token',
     'card_payment_enabled' => true,
     'card_number' => '1234-5678-9012-3456',
-    'help_ios' => 'Guide', 'help_android' => 'Guide', 'help_windows' => 'Guide',
     'plans' => [['is_enabled' => true, 'price' => 100]],
 ];
-$check($policy->errors($ready) === [], 'Complete card configuration must activate.');
+$check($policy->errors($ready) === [], 'A complete card configuration can activate while service guides are being prepared.');
 $errors = $policy->errors(array_merge($ready, ['card_payment_enabled' => false]));
 $check(isset($errors['card_payment_enabled']), 'An active bot must have a payment method.');
 $crypto = array_merge($ready, [
@@ -50,11 +49,10 @@ $check(isset($errors['crypto_options']), 'A disabled wallet must not satisfy cry
 $errors = $policy->errors(array_merge($crypto, ['crypto_options' => [['enabled' => true, 'wallet_address' => ' ']]]));
 $check(isset($errors['crypto_options']), 'A blank wallet must not satisfy crypto readiness.');
 $check($policy->errors(array_merge($ready, ['plans' => [['is_enabled' => false, 'price' => 0]]])) === [], 'Inactive plans may remain incomplete.');
-$errors = $policy->errors(array_merge($ready, ['help_ios' => ' ']));
-$check(isset($errors['help_ios']), 'Whitespace must not satisfy required guides.');
 $errors = $policy->errors($draft, true);
-foreach (['card_number', 'crypto_options', 'help_ios', 'help_android', 'help_windows', 'plans'] as $field) {
+foreach (['card_number', 'crypto_options', 'plans'] as $field) {
     $check(isset($errors[$field]), 'Representative saves require complete ' . $field . ' even while disabled.');
 }
 $check($policy->errors(array_merge($ready, ['is_enabled' => false]), true) === [], 'Complete disabled representative configuration is saveable.');
 echo "User bot draft and activation policy: {$checks} checks passed.\n";
+

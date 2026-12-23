@@ -8,11 +8,11 @@ final class AnyConnectInstance extends Model
 {
     protected $table = 'speedbox_anyconnect_instances';
     protected $guarded = ['id'];
-    protected $hidden = ['owner_id', 'link_keys', 'radius_secret', 'certificate_config'];
+    protected $hidden = ['owner_id', 'link_keys', 'radius_secret', 'certificate_config', 'recovery_certificate'];
     protected $appends = ['certificate'];
     protected $casts = [
         'dns' => 'array', 'enabled' => 'boolean', 'last_synced_at' => 'datetime',
-        'link_keys' => 'encrypted:array', 'radius_secret' => 'encrypted', 'certificate_config' => 'encrypted:array',
+        'link_keys' => 'encrypted:array', 'radius_secret' => 'encrypted', 'certificate_config' => 'encrypted:array', 'recovery_certificate' => 'encrypted:array',
     ];
 
     public function getCertificateAttribute(): array

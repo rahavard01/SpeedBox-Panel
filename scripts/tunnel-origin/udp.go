@@ -115,7 +115,7 @@ type udpFlow struct {
 }
 
 func newFlow(id [16]byte, target int, source netip.AddrPort) *udpFlow {
-	f := &udpFlow{id: id, target: target, source: source, dead: make(chan struct{}), queue: make(chan []byte, 64)}
+	f := &udpFlow{id: id, target: target, source: source, dead: make(chan struct{})}
 	f.last.Store(time.Now().UnixNano())
 	return f
 }
@@ -328,6 +328,9 @@ func (s *server) udpEgress(ctx context.Context, c net.PacketConn) {
 				continue
 			}
 			f = newFlow(d.id, d.target, d.source)
+			// Only egress hands packets off to a backend writer. Initialize
+			// the queue before publishing the flow to any other goroutine.
+			f.queue = make(chan []byte, 64)
 			f.peer = peer
 			s.flows[d.id] = f
 			s.seen[d.id] = time.Now().Add(2 * time.Minute)

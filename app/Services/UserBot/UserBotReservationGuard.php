@@ -19,6 +19,9 @@ final class UserBotReservationGuard
         if (($setting->owner_type ?? '') === 'admin') $owner->role = 1;
         $user = DB::table('v2_user')->where('email', $order->account_email)->lockForUpdate()->first();
         if (!$user || ((int) $owner->role !== 1 && !PanelAccountOwnership::matches($user->email, $owner->code))) throw new \DomainException('اکانت در دسترس نیست.');
+        if ($order->order_type === 'buy_traffic' && \App\Services\Growth\Gifts::isTrial($user)) {
+            throw new \DomainException('خرید ترافیک برای هدیه فعال نیست.');
+        }
         $service = app(SubscriptionReservationService::class);
         $volume = app(AccountTariffResolver::class)->isVolume($user);
         if ($order->order_type === 'buy_traffic' && !$volume) {

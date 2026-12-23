@@ -165,3 +165,7 @@ func (p *MachinePanelControlPlane) RenewConnectionLeases(ctx context.Context, le
 func (p *MachinePanelControlPlane) AdmissionPressureKey() string {
 	return p.client.AdmissionPressureKey()
 }
+func (p *MachinePanelControlPlane) ResumeAdmission() error { return p.client.ResumeAdmission() }
+func (p *MachinePanelControlPlane) ResumeConnectionLeases(ctx context.Context, leases []admission.Renewal) ([]admission.RenewalResult, error) {
+	return p.client.ResumeConnectionLeases(ctx, leases)
+}

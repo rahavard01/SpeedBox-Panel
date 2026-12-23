@@ -3,6 +3,7 @@
 namespace App\Services\UserBot;
 
 use App\Services\PurchasePlanDuration;
+use App\Services\TariffConnectionPolicy;
 use App\Support\JalaliDateFormatter;
 
 /** Visible group names stay separate from the stable tariff identity. */
@@ -25,10 +26,13 @@ final class UserBotPlanGroups
     {
         $groups = [];
         $keysByGroup = [];
+        $limitsByGroup = [];
         foreach ($plans as $plan) {
             $identity = self::identity($plan);
             $groups[$identity] ??= $plan;
-            $keysByGroup[$identity][] = $plan['plan_key'] ?? '';
+            $key = $plan['plan_key'] ?? '';
+            $keysByGroup[$identity][] = $key;
+            if (array_key_exists('connection_limit', $plan)) $limitsByGroup[$identity][$key] = $plan['connection_limit'];
         }
         $names = [];
         foreach ($groups as $key => $plan) $names[$key] = self::displayName((string) ($plan['group_name'] ?? 'طرح پیشفرض'));
@@ -37,12 +41,14 @@ final class UserBotPlanGroups
         foreach ($groups as $key => $plan) {
             $label = $names[$key];
             if ($counts[$label] > 1) {
-                $service = match ($plan['service_type'] ?? '') { 'v2ray' => 'V2Ray، ', 'wireguard' => 'WireGuard، ', 'anyconnect' => 'AnyConnect، ', default => '' };
+                $service = match ($plan['service_type'] ?? '') { 'v2ray' => 'V2Ray، ', 'wireguard' => 'WireGuard، ', 'anyconnect' => 'AnyConnect، ', 'openvpn' => 'OpenVPN، ', 'ikev2', 'l2tp' => 'L2TP / IKEv2، ', 'outline' => 'Outline، ', 'smartdns' => 'Smart DNS، ', default => '' };
                 $volume = str_ends_with((string) ($plan['plan_key'] ?? ''), 'volume_gig');
                 $label .= ' — ' . $service . ($volume ? 'حجمی' : 'زمانی');
             }
             $duration = $showSingleDuration ? PurchasePlanDuration::label($keysByGroup[$key]) : null;
-            $labels[$key] = $duration === null ? $label : $label . ' / ' . $duration;
+            $limit = $showSingleDuration
+                ? TariffConnectionPolicy::commonLabel($limitsByGroup[$key] ?? [], $keysByGroup[$key]) : null;
+            $labels[$key] = JalaliDateFormatter::persianDigits($label) . ($duration === null ? '' : ' / ' . $duration) . ($limit === null ? '' : ' / ' . $limit);
         }
         $counts = array_count_values($labels);
         $ordinals = [];
@@ -67,7 +73,7 @@ final class UserBotPlanGroups
         $label = trim(str_starts_with($text, '📁 ') ? substr($text, strlen('📁 ')) : $text);
         if ($label === '') return [];
         if ($options !== null) {
-            $identity = $options[$label] ?? null;
+            $identity = $options[$label] ?? $options[TariffConnectionPolicy::withoutDirection($label)] ?? null;
             if ($identity === null) return [];
         } else {
             // Old sessions may still contain the generated [#id] suffix.

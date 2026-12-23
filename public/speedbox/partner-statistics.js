@@ -57,12 +57,19 @@
       tip.dataset.side = above ? 'top' : 'bottom';
       arrow.style.left = Math.max(10, Math.min(width - 10, rect.left + rect.width / 2 - left)) + 'px';
     }
-    function message(text, icon) {
+    function message(text, icon, loading = false) {
       body.replaceChildren();
       const line = document.createElement('div'); line.className = 'partner-statistics-message';
       const glyph = document.createElement('i'); glyph.className = icon; glyph.setAttribute('aria-hidden', 'true');
-      const label = document.createElement('span'); label.textContent = text;
-      line.append(glyph, label); body.append(line); position();
+      const status = document.createElement('span'); status.className = 'panel-feedback'; status.dir = 'rtl';
+      const label = document.createElement('span'); label.className = 'panel-feedback__text'; label.textContent = text;
+      status.append(glyph, label);
+      if (loading) {
+        status.setAttribute('role', 'status');
+        const dots = document.createElement('span'); dots.textContent = '...'; dots.setAttribute('aria-hidden', 'true');
+        status.append(dots);
+      }
+      line.append(status); body.append(line); position();
     }
     function counts(data) {
       body.replaceChildren();
@@ -83,7 +90,7 @@
       tip.hidden = false;
       const ids = new Set((node.getAttribute('aria-describedby') || '').split(' ').filter(Boolean)); ids.add(tip.id);
       node.setAttribute('aria-describedby', [...ids].join(' '));
-      message('در حال دریافت آمار…', 'fas fa-spinner fa-spin');
+      message('در حال دریافت آمار', 'fas fa-spinner fa-spin', true);
       const controller = new AbortController(); request = controller;
       try {
         const token = localStorage.getItem('token');

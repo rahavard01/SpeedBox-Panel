@@ -1,6 +1,7 @@
 package xray
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -38,6 +39,7 @@ func TestAdmissionLiveWebSocketNodeSwitchAndDisconnect(t *testing.T) {
 	}()
 	p := &lifecyclePanel{leases: make(map[string]lifecycleLease)}
 	const credential = "11111111-1111-4111-8111-111111111111"
+	var tested *Xray
 	newNode := func(id int) int {
 		l, err := stdnet.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
@@ -53,6 +55,7 @@ func TestAdmissionLiveWebSocketNodeSwitchAndDisconnect(t *testing.T) {
 		if err := x.Start(nc, []model.UserSpec{{ID: 7, UUID: credential, DeviceLimit: 1}}, kernel.TLSCert{}); err != nil {
 			t.Fatal(err)
 		}
+		tested = x
 		t.Cleanup(x.Stop)
 		return port
 	}
@@ -83,6 +86,13 @@ func TestAdmissionLiveWebSocketNodeSwitchAndDisconnect(t *testing.T) {
 	}
 	first := dial(a)
 	second := dial(b)
+	awaitLifecycle(t, "missing raw counters", func() bool { n, ok := tested.RawUsage(7); return ok && n > 0 })
+	before, _ := tested.RawUsage(7)
+	traffic, _, _, err := tested.GetUserTraffic(context.Background())
+	after, ok := tested.RawUsage(7)
+	if err != nil || !ok || after < before || traffic[7][0]+traffic[7][1] < before {
+		t.Fatal("quota reader interfered with accounting", before, after, traffic, err)
+	}
 	if p.count() != 2 {
 		t.Fatal("same source could not keep both nodes active")
 	}

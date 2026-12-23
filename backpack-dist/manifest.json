@@ -1,6 +1,6 @@
 {
   "protocol": 1,
-  "upstream_commit": "266440e61fa35aa78d5854cb831ee4f59d00c741",
+  "upstream_commit": "4ccd3030cc21bbeaea10805a02475ecc1fb57c11",
   "upstream_version": "v2.0.0",
   "upstream_release": null,
   "upstream_status": "development",
@@ -11,11 +11,11 @@
     "pck"
   ],
   "static_pcap": true,
-  "source_sha256": "947fb9d9fb5e94c91af37973e913eba7043b11d612a0eca8803446f82b52af69",
+  "source_sha256": "acf9086030df625a83e27b67a0b037bea50400f985466f82b3132ef0f0b2e5ea",
   "integration_sources": {
-    "bridge.go": "dc347506d2145c46e90d05090350f58c2f3f3a616184b853fc0e6b2367aeb60a",
-    "bridge_test.go": "8af3055bd5c02a63a4586dc305bc929e95b30fb96df7f03734247f6d88c4b50d",
-    "build.py": "0433def955e0ed6873c2f4e2f3042ce32d9c82eee78f0e89b026e2d4ccf7a6ac",
+    "bridge.go": "391460085316bec1d7694ea405a714fd77d2896468e96af9b96e653ad9ead30a",
+    "bridge_test.go": "6466502e9d513834d07eb68fb194b553d2ce70b8d1ac60c0337d059855bd5693",
+    "build.py": "4de6776d7eb363152ba7550ca2cc473c2e00dab4d2f7f2dcef50c0617ae8362e",
     "compat/l3/batchread_linux.go": "574c428729ec84a0339012c3de27774be9f5f92193048069674da4a4a0240cba",
     "compat/l3/batchread_other.go": "33d43f9faef79796d94d791353e9a4b347733da53eb7f41183ffdb48f7fc2930",
     "compat/l3/carrier_quic.go": "78aba67991c28d9f27d30b2ad1145c17a233e1116e18bd9363f918dbe07b4e3e",
@@ -32,7 +32,7 @@
     "helper-install.py": "c8ee1ebd8d3663e5217d0b2b9e7ec5956e68d75dce25228dec51c9d067f9c438",
     "helpers.json": "a8e68b1423fd5f60c670b5b34bb9a7a8fa0aa64187e4436ace6688c77ed6d4cf",
     "host-maintenance.py": "a3f5906057b03f33382a44a2727b16432425c3a3941576bef3f12a99eeda708e",
-    "integration.py": "fef48ffa8445771d491ad25da0aaf0b8588a80c1f223be10e30974107212614f",
+    "integration.py": "4a72dde294937e5e9b63b21321dbfa2828b136eada5c7523abe672a79562f687",
     "l3_confirm.py": "bebff4c4ff20c6ebec3cd21505e2c84e9743250162a1f196c6d2645f3d5db4ce",
     "l3_confirm_test.go": "74c2d577ff1086339443d1ae2895f8d86ab70427c2ef4eba69fe7eb5fc405b05",
     "l3_keepalive.go": "b8110b53ed880563f6e85410868d9d1502a5aca096bb676c37af202bbf197825",
@@ -41,19 +41,21 @@
     "legacy_test.go": "169e765071a56f95b9c67811b8dee203b0f465b749c1de70fd5bac38c21f88ac",
     "managed.go": "31ebfe8df0bb813e5516c0bc7e9bd3d7bb8edb88aff2f4049db937451a26a0b3",
     "managed_test.go": "8a63a37be6de951364e5a757bcc8b3938a947f1d06470207c5ffca275a551db1",
+    "plain_peer_auth.go": "0dfcb20f779694bf20c1da4625723cd934f5cf179acdf60fa89793d02f1698ca",
+    "plain_peer_auth_test.go": "699bcf000051a2565714fed99715fd2e6912c8c521e935a16ea601a0b184b954",
     "speedbox.go": "2ec225e9fcf8889f9e927bbddb9f041f9b1548c3f76bf9e0c6744455fcd438e6",
     "toolchain.py": "2e9ed919364fcedfcfce097bd3342cb9e8e4c08351c1c78fdca35aeb2c56b17e",
     "tuning.json": "29cae74663ac2ef49c0d14d2be381369663b99195858187e49c5edc93eb364b9",
-    "upstream.json": "e77b2105b545e9d0efa70642de26610c6c27b3c40d757afebcb6e61011404b34"
+    "upstream.json": "f5afb0f72daaa20df5f74d9c7a31c722e50b8f36a8247dfa93c9ed3df728121b"
   },
   "archives": {
     "amd64": {
-      "sha256": "9a24c8a9db8dd39ac451be457854559bc02a2c30247d50c985b09fd08839483e",
-      "binary_sha256": "0a6f9e6544513c3bd07ddb0374d029347fd852b8ab2652a8840b13b4f5cfe3e8"
+      "sha256": "3a112d48e278799ea33478670a89dfb6ea769d5fbe112f159f5691cfd48b9394",
+      "binary_sha256": "16fad90558c9aea1b07e86820ae4ba3d152f2d755988d0c6a6eea9d30d9b59b7"
     },
     "arm64": {
-      "sha256": "91eb74348b8ea7d26668376c0b2f68a0ab9ec438bbda1bde79a9875d8ff67089",
-      "binary_sha256": "96748e109d6a75aac1ebd358a5ce252cc35a2711d7cf38eff9d4b88a0c243ede"
+      "sha256": "91d00bfd5971e42ae8c23208daf34b74bc96fc96a6cf7ffc285793f8c7783c99",
+      "binary_sha256": "27ac8198dfc4db3b18d20f83586eddf5bf1bced16b7ad69c3b2cf91a863e6c99"
     }
   }
 }

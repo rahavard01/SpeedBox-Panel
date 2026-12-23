@@ -11,13 +11,15 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use App\Models\CryptoPaymentOption;
 use App\Services\UserBotConfigurationPolicy;
+use App\Services\UserBot\UserBotPublicLink;
+use App\Services\UserBot\UserBotConnectionGuides;
 use Illuminate\Validation\ValidationException;
 
 class UserBotSettingsController extends Controller
 {
     public function show(Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $setting = UserBotSetting::firstOrCreate(
             [
@@ -108,7 +110,7 @@ class UserBotSettingsController extends Controller
 
     public function update(Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $data = $request->validate([
             'bot_token' => ['nullable', 'string', 'max:500'],
@@ -159,6 +161,13 @@ class UserBotSettingsController extends Controller
             'help_ios' => ['nullable', 'string'],
             'help_android' => ['nullable', 'string'],
             'help_windows' => ['nullable', 'string'],
+            'store' => 'sometimes|array|required_array_keys:items',
+            'store.items' => 'present_with:store|array|max:1000',
+            'store.items.*.id' => 'required|integer|distinct',
+            'store.items.*.revision' => 'required|integer|min:1',
+            'store.items.*.price' => 'nullable|integer|min:0|max:2000000000',
+            'store.items.*.description' => 'nullable|string|max:255',
+            'store.items.*.enabled' => 'required|boolean',
             'plans' => ['nullable', 'array'],
             'plans.*.plan_key' => ['required_with:plans', 'string', 'max:80'],
             'plans.*.title' => ['required_with:plans', 'string', 'max:160'],
@@ -188,7 +197,6 @@ class UserBotSettingsController extends Controller
         $forceJoinChat = $this->normalizeChannelUsername($data['force_channel_join_chat'] ?? null);
         $data['bot_token'] = $resolvedBotToken;
         $data['force_channel_join_chat'] = $forceJoinChat;
-        $data = $this->withHelpDefaults($data, $owner['type']);
         $this->validateActiveConfiguration($data, $owner['type'] === 'partner');
 
         $cardSmsShortcutUrl = $owner['type'] === 'admin'
@@ -238,16 +246,28 @@ class UserBotSettingsController extends Controller
             }
         }
 
+        $botUsername = $resolvedBotToken === $setting->bot_token ? $setting->bot_username : null;
+        if ($data['is_enabled'] && $botUsername === null) {
+            $botUsername = app(UserBotPublicLink::class)->lookupUsername($resolvedBotToken);
+        }
+
         DB::transaction(function () use (
             $setting,
             $data,
             $forceJoinChat,
             $resolvedBotToken,
+            $botUsername,
             $cardSmsShortcutUrl,
             $cardSmsAndroidAppUrl
         ) {
+            $current = UserBotSetting::query()->lockForUpdate()->findOrFail($setting->id);
+            abort_if($current->bot_token !== $setting->bot_token, 409, 'توکن ربات تغییر کرده است. دوباره تلاش کنید.');
+            \App\Services\Growth\FriendContest::guardSettings($current,$data);
+            $setting->setRawAttributes($current->getAttributes(), true);
             $setting->update([
                 'bot_token' => $resolvedBotToken,
+                'activation_state' => $current->activationAfter($resolvedBotToken, (bool) $data['is_enabled']),
+                'bot_username' => $botUsername,
                 'active_users_only' => (bool) $data['active_users_only'],
                 'is_enabled' => (bool) $data['is_enabled'],
                 'card_payment_enabled' => (bool) $data['card_payment_enabled'],
@@ -270,12 +290,9 @@ class UserBotSettingsController extends Controller
                 'support_username' => $this->normalizeSupportUsername($data['support_username'] ?? null),
                 'force_channel_join_enabled' => (bool) $data['force_channel_join_enabled'],
                 'force_channel_join_chat' => $forceJoinChat,
-                'help_ios' => $data['help_ios'],
-                'help_android' => $data['help_android'],
-                'help_windows' => $data['help_windows'],                
                 'webhook_secret' => $setting->webhook_secret ?: Str::random(40),
                 'owner_connect_code' => $setting->owner_connect_code ?: 'SBMGR-' . strtoupper(Str::random(16)),
-            ]);
+            ] + array_intersect_key($data, array_flip(['help_ios', 'help_android', 'help_windows'])));
 
             $this->ensureDefaultCryptoOptions('user_bot', $setting->owner_type, $setting->owner_id);
 
@@ -304,6 +321,15 @@ class UserBotSettingsController extends Controller
 
             $incomingPlanKeys = [];
 
+            if (isset($data['store'])) StoreController::savePrices($setting,$data['store']);
+            if (blank($setting->support_username) && \Illuminate\Support\Facades\Schema::hasTable('store_orders')) {
+                $pending=DB::table('store_orders')->where('setting_id',$setting->id)->where('kind','support')
+                    ->whereIn('state',array_merge(\App\Services\Store\Store::RESERVED,\App\Services\Store\SupportDelivery::WAITING))->exists();
+                $enabled=DB::table('store_prices as s')->join('store_models as m','m.id','=','s.model_id')
+                    ->join('store_products as p','p.id','=','m.product_id')
+                    ->where(['s.setting_id'=>$setting->id,'s.enabled'=>true,'p.kind'=>'support'])->exists();
+                \App\Services\Store\Store::check(!$pending && !$enabled,'برای تحویل سفارش‌های پشتیبانی، شناسه پشتیبانی ربات را وارد کنید.');
+            }
             foreach (($data['plans'] ?? []) as $plan) {
                 $incomingPlanKeys[] = $plan['plan_key'];
 
@@ -343,7 +369,7 @@ class UserBotSettingsController extends Controller
 
     public function toggleSetting(Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $data = $request->validate([
             'field' => ['required', 'string', 'in:is_enabled,active_users_only,force_channel_join_enabled,card_payment_enabled,card_ai_auto_approve_enabled,card_sms_auto_approve_enabled,crypto_payment_enabled'],
@@ -374,7 +400,7 @@ class UserBotSettingsController extends Controller
             $effective['card_sms_auto_approve_enabled'] = false;
             $effective['card_ai_auto_approve_enabled'] = false;
         }
-        $this->validateActiveConfiguration($this->withHelpDefaults($effective, $owner['type']));
+        $this->validateActiveConfiguration($effective);
 
         $updates = [
             $data['field'] => (bool) $data['value'],
@@ -385,7 +411,19 @@ class UserBotSettingsController extends Controller
             $updates['card_ai_auto_approve_enabled'] = false;
         }
 
-        $setting->update($updates);
+        DB::transaction(function () use ($setting, $data, $updates) {
+            $current = UserBotSetting::query()->lockForUpdate()->findOrFail($setting->id);
+            if ($data['field'] === 'is_enabled') {
+                abort_if($current->bot_token !== $setting->bot_token, 409, 'تنظیمات ربات تغییر کرده است. دوباره تلاش کنید.');
+                $updates['activation_state'] = $current->activationAfter($current->bot_token, (bool) $data['value']);
+            }
+            \App\Services\Growth\FriendContest::guardSettings($current,$updates);
+            $current->update($updates);
+        }, 3);
+        $setting->refresh();
+        if ($data['field'] === 'is_enabled' && (bool) $data['value']) {
+            app(UserBotPublicLink::class)->syncMissing($setting);
+        }
 
         $labels = [
             'is_enabled' => 'ربات',
@@ -410,7 +448,7 @@ class UserBotSettingsController extends Controller
 
     public function togglePlan(string $planKey, Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $data = $request->validate([
             'is_enabled' => ['required', 'boolean'],
@@ -460,7 +498,7 @@ class UserBotSettingsController extends Controller
 
     public function setWebhook(Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $setting = UserBotSetting::where('owner_type', $owner['type'])
             ->where('owner_id', $owner['id'])
@@ -496,7 +534,7 @@ class UserBotSettingsController extends Controller
             "https://api.telegram.org/bot{$setting->bot_token}/setWebhook",
             [
                 'url' => $webhookUrl,
-                'drop_pending_updates' => true,
+                'drop_pending_updates' => false,
                 'allowed_updates' => ['message', 'callback_query'],
             ]
         );
@@ -510,6 +548,13 @@ class UserBotSettingsController extends Controller
             ], 422);
         }
 
+        DB::transaction(function () use ($setting) {
+            $current = UserBotSetting::query()->lockForUpdate()->findOrFail($setting->id);
+            abort_if($current->bot_token !== $setting->bot_token, 409, 'توکن ربات تغییر کرده است. Webhook را دوباره تنظیم کنید.');
+            $current->update(['activation_state' => $current->activationAfter($current->bot_token, $current->is_enabled, true)]);
+        }, 3);
+        app(UserBotPublicLink::class)->syncMissing($setting);
+
         return response()->json([
             'status' => 'success',
             'message' => 'Webhook ربات با موفقیت تنظیم شد',
@@ -518,7 +563,7 @@ class UserBotSettingsController extends Controller
 
     public function deleteWebhook(Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $setting = UserBotSetting::where('owner_type', $owner['type'])
             ->where('owner_id', $owner['id'])
@@ -545,11 +590,17 @@ class UserBotSettingsController extends Controller
             ], 422);
         }
 
-        $setting->update([
-            'bot_token' => null,
-            'is_enabled' => false,
-            'owner_telegram_chat_id' => null,
-        ]);
+        DB::transaction(function () use ($setting) {
+            $current = UserBotSetting::query()->lockForUpdate()->findOrFail($setting->id);
+            abort_if($current->bot_token !== $setting->bot_token, 409, 'توکن ربات تغییر کرده است. تنظیمات جدید را بررسی کنید.');
+            $current->update([
+                'bot_token' => null,
+                'bot_username' => null,
+                'is_enabled' => false,
+                'activation_state' => null,
+                'owner_telegram_chat_id' => null,
+            ]);
+        }, 3);
 
         return response()->json([
             'status' => 'success',
@@ -559,7 +610,7 @@ class UserBotSettingsController extends Controller
 
     public function regenerateOwnerCode(Request $request)
     {
-        $owner = $this->resolveOwner($request);
+        $owner = self::resolveOwner($request);
 
         $setting = UserBotSetting::firstOrCreate(
             [
@@ -585,14 +636,41 @@ class UserBotSettingsController extends Controller
         ]);
     }
 
-    private function withHelpDefaults(array $data, string $ownerType): array
+    public function connectionGuides(Request $request, UserBotConnectionGuides $guides)
     {
-        $defaults = $ownerType === 'partner' ? $this->adminDefaultSetting() : null;
-        foreach (['help_ios', 'help_android', 'help_windows'] as $field) {
-            $value = trim((string) ($data[$field] ?? ''));
-            $data[$field] = $value !== '' ? $value : ($defaults->{$field} ?? null);
-        }
-        return $data;
+        return response()->json(['services' => $guides->editor(self::resolveOwner($request))]);
+    }
+
+    public function updateConnectionGuides(Request $request, string $service, UserBotConnectionGuides $guides)
+    {
+        $owner = self::resolveOwner($request);
+        $available = $guides->availableTo($owner['type'], $owner['id']);
+        abort_unless(isset($available[$service]), 404);
+        $data = $this->guideInput($request, $available[$service]['platforms']);
+
+        return response()->json(['guides' => $guides->save($service, $data, $owner)]);
+    }
+
+    public function defaultConnectionGuides(UserBotConnectionGuides $guides)
+    {
+        return response()->json(['services' => $guides->editor()]);
+    }
+
+    public function updateDefaultConnectionGuides(Request $request, string $service, UserBotConnectionGuides $guides)
+    {
+        $catalog = $guides->catalog();
+        abort_unless(isset($catalog[$service]), 404);
+        $data = $this->guideInput($request, $catalog[$service]['platforms']);
+
+        return response()->json(['guides' => $guides->save($service, $data)]);
+    }
+
+    private function guideInput(Request $request, array $platforms): array
+    {
+        return $request->validate([
+            'guides' => 'present|array:'.implode(',', array_keys($platforms)),
+            'guides.*' => 'nullable|string|max:20000',
+        ])['guides'];
     }
 
     private function validateActiveConfiguration(array $data, bool $requireComplete = false): void
@@ -682,7 +760,7 @@ class UserBotSettingsController extends Controller
         return '@' . ltrim($value, '@');
     }
 
-    private function checkBotIsAdminInChannel(string $botToken, string $channel): array
+    public function checkBotIsAdminInChannel(string $botToken, string $channel): array
     {
         try {
             $me = Http::timeout(15)->post("https://api.telegram.org/bot{$botToken}/getMe")->json();
@@ -733,7 +811,7 @@ class UserBotSettingsController extends Controller
             ->first();
     }
 
-    private function resolveOwner(Request $request): array
+    public static function resolveOwner(Request $request): array
     {
         $user = $request->user();
 

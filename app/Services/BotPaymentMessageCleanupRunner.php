@@ -110,7 +110,7 @@ class BotPaymentMessageCleanupRunner
                     }
 
                     $orderId = (int) (
-                        $stateData['card_sms_order_id'] ?? 0
+                        $stateData['card_sms_order_id'] ?? $stateData['card_offer_order_id'] ?? 0
                     );
 
                     if ($orderId > 0) {

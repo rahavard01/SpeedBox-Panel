@@ -79,6 +79,7 @@ class UserBotTrafficPricingTest extends TestCase
             $t->string('partner_access_mode')->default('all_partners');
         });
         $schema->create('panel_plan', function (Blueprint $t) {
+            $t->integer('device_limit')->nullable();
             $t->increments('id');
             $t->integer('tariff_group_id');
             $t->integer('v2_plan_id');
@@ -96,10 +97,14 @@ class UserBotTrafficPricingTest extends TestCase
             $t->integer('partner_id');
         });
         $schema->create('v2_plan', function (Blueprint $t) {
+            $t->integer('device_limit')->nullable();
+            $t->string('service_type')->default('v2ray');
             $t->integer('id')->primary();
             $t->integer('reset_traffic_method')->default(0);
         });
         $schema->create('v2_user', function (Blueprint $t) {
+            $t->integer('device_limit')->nullable();
+            $t->string('service_type')->default('v2ray');
             $t->integer('id')->primary();
             $t->string('email');
             $t->integer('plan_id');
@@ -268,12 +273,12 @@ class UserBotTrafficPricingTest extends TestCase
         $this->send('➕ خرید ترافیک');
         self::assertSame('2_traffic_gig', $this->session()->state_data['traffic_plan']['plan_key']);
         self::assertSame(5000, $this->session()->state_data['traffic_plan']['price']);
-        Http::assertSent(fn ($r) => str_contains($r['text'], '5,000'));
+        Http::assertSent(fn ($r) => str_contains($r['text'], '۵٬۰۰۰'));
         $this->send('10');
         self::assertSame(50000, $this->session()->state_data['amount']);
         $this->send('💳 کارت به کارت');
         self::assertSame('buy_waiting_receipt', $this->session()->state);
-        Http::assertSent(fn ($r) => str_contains($r['text'], '50,000'));
+        Http::assertSent(fn ($r) => str_contains($r['text'], '۵۰٬۰۰۰'));
     }
 
     public function test_other_tariff_is_not_used_when_own_sales_price_is_missing(): void
@@ -388,7 +393,7 @@ class UserBotTrafficPricingTest extends TestCase
         $this->send('➕ خرید ترافیک');
         self::assertSame('traffic_select_group', $this->session()->state);
         self::assertCount(2, $this->session()->state_data['plans']);
-        $this->send('📁 4_volume_gig');
+        $this->send('📁 ۴_volume_gig');
         $this->send('10');
         self::assertSame(40000, $this->session()->state_data['amount']);
         self::assertSame('4_volume_gig', $this->session()->state_data['selected_plan']['plan_key']);

@@ -32,6 +32,8 @@ namespace App\Services {
     class SubscriptionServiceType {
         public const BOT_LABELS = ['v2ray' => '🌐 V2Ray', 'wireguard' => '🛡 WireGuard', 'anyconnect' => '🛡 AnyConnect'];
         public static function botPlanReady($key) { return true; }
+        public static function of($account) { return $account->service_type ?? 'v2ray'; }
+        public static function label($type) { return $type === 'v2ray' ? 'V2Ray' : $type; }
     }
     class PartnerTariffAccessService { public function canSeeTariffGroup($owner, $id) { return true; } }
     class VolumeTrafficPolicy {
@@ -44,6 +46,9 @@ namespace App\Services\UserBot {
         public static array $sent=[];
         public function __construct($token) {}
         public function sendMessage($chat,$text,$keyboard=null) { self::$sent[]=[$text,$keyboard]; return []; }
+    }
+    class UserBotOrderProcessor {
+        public function parsePlanKey(string $key): array { return str_contains($key, '_') ? explode('_', $key, 2) : [1, $key]; }
     }
     class GlobalUserBotFaq { public function active() { return new \GroupCollection([]); } }
 }
@@ -61,6 +66,8 @@ namespace {
     function check($ok,$label) { if(!$ok)throw new \RuntimeException($label); }
     class GroupQuery {
         public function join(...$args) { return $this; }
+        public function whereIn(...$args) { return $this; }
+        public function get(...$args) { return []; }
         public function when($apply, $fn) { return $apply ? $fn($this) : $this; }
         public function whereNotNull($key) { return $this; }
         public function where(...$args) { return $this; }
@@ -81,6 +88,9 @@ namespace {
     }
     $root=dirname(__DIR__,2);
     require $root.'/app/Services/PurchasePlanDuration.php';
+    require $root.'/app/Services/TariffConnectionPolicy.php';
+    require $root.'/app/Services/BotAccountMessages.php';
+    require $root.'/app/Services/UserBot/BotOrderMessages.php';
     require $root.'/app/Services/UserBot/UserBotPlanGroups.php';
     require $root.'/app/Services/UserBot/UserBotKeyboard.php';
     require $root.'/app/Services/UserBot/UserBotOrderDeliveryService.php';
@@ -136,7 +146,7 @@ namespace {
     $send($keyboard['keyboard'][0][0]);
     check($session->state === 'renew_select_plan', 'single-duration renewal still prompts for price selection');
     $pricedKeyboard = Bot::$sent[array_key_last(Bot::$sent)][1]['keyboard'];
-    check($pricedKeyboard === [['🧾 یک‌ماهه - 200 تومان'], ['⬅️ بازگشت']], 'renewal price is displayed before payment');
+    check($pricedKeyboard === [['📅 یک‌ماهه - ۲۰۰ تومان'], ['⬅️ بازگشت']], 'renewal price is displayed before payment');
     $send($pricedKeyboard[0][0]);
     check($session->state === 'buy_select_payment_method' && $session->state_data['order_type'] === 'renew_account'
         && $session->state_data['amount'] === 200, 'explicit priced selection starts renewal payment');
@@ -159,7 +169,7 @@ namespace {
     $send(Bot::$sent[array_key_last(Bot::$sent)][1]['keyboard'][0][0]);
     check($session->state === 'buy_select_plan', 'single-duration purchase waits for the customer to select the priced option');
     $pricedKeyboard = Bot::$sent[array_key_last(Bot::$sent)][1]['keyboard'];
-    check($pricedKeyboard === [['🧾 یک‌ماهه - 150,000 تومان'], ['⬅️ بازگشت']], 'single duration shows its price and the back button before payment');
+    check($pricedKeyboard === [['📅 یک‌ماهه - ۱۵۰٬۰۰۰ تومان'], ['⬅️ بازگشت']], 'single duration shows its price and the back button before payment');
     $send($pricedKeyboard[0][0]);
     check($session->state === 'buy_select_payment_method', 'selecting the priced option opens payment methods');
     check($session->state_data['selected_plan']['plan_key'] === '8_1m', 'the selected tariff belongs to WireGuard');

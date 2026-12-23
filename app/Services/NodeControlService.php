@@ -39,7 +39,7 @@ class NodeControlService
             ->where('banned', 0)
             ->whereRaw('(u + d) < transfer_enable')
             ->tap(fn ($query) => SubscriptionValidity::whereUnexpired($query))
-            ->select(array_merge(['id', 'uuid', 'speed_limit', 'device_limit'], \Illuminate\Support\Facades\Schema::hasColumn('v2_user', 'subscription_generation') ? ['subscription_generation'] : []))
+            ->select(array_merge(['id', 'uuid', 'speed_limit', 'device_limit', DB::raw('COALESCE(expired_at, 0) AS offline_until')], \Illuminate\Support\Facades\Schema::hasColumn('v2_user', 'subscription_generation') ? ['subscription_generation'] : []))
             ->get();
     }
 
@@ -180,21 +180,26 @@ class NodeControlService
             return;
         }
 
-        $rate = $node->effectiveRate();
+        $timed = $versioned && array_column($traffic, 'captured_at') !== [];
         if ($versioned) usort($traffic, fn ($a, $b) => (int) ($a['user_id'] ?? 0) <=> (int) ($b['user_id'] ?? 0));
         $hasGenerations = \Illuminate\Support\Facades\Schema::hasColumn('v2_user', 'subscription_generation');
         $reservedIds = \Illuminate\Support\Facades\Schema::hasTable('speedbox_subscription_reservations')
-            ? DB::table('speedbox_subscription_reservations')->whereIn('reserved_user_id', $versioned ? array_column($traffic, 'user_id') : array_keys($traffic))->pluck('reserved_user_id')->flip()->all()
+            ? DB::table('speedbox_subscription_reservations')->whereIntegerInRaw('reserved_user_id', $versioned ? array_column($traffic, 'user_id') : array_keys($traffic))->pluck('reserved_user_id')->flip()->all()
             : [];
-        DB::transaction(function () use ($traffic, $node, $rate, $now, $versioned, $hasGenerations, $reservedIds) {
+        DB::transaction(function () use ($traffic, $node, $timed, $now, $versioned, $hasGenerations, $reservedIds) {
             $serverUp = 0;
             $serverDown = 0;
-            $recordAt = strtotime(date('Y-m-d', $now));
-
+            $rates = $days = $charges = $stats = $daily = [];
+            $markers = $timed && $hasGenerations ? DB::table('v2_user')
+                ->whereIntegerInRaw('id', array_unique(array_column($traffic, 'user_id')))
+                ->get(['id', 'last_reset_at', 'subscription_generation', 'v2ray_reset_generation'])->keyBy('id') : [];
             $acceptedBatches = [];
             $seenRows = [];
             foreach ($traffic as $userId => $values) {
                 $generation = 0;
+                $at = $now;
+                $samples = null;
+                $stamped = false;
                 if ($versioned) {
                     if (!is_array($values) || !preg_match('/^[a-f0-9]{32}$/D', (string) ($values['id'] ?? ''))
                         || (int) ($values['user_id'] ?? 0) < 1 || !isset($values['generation'], $values['u'], $values['d'])) continue;
@@ -209,6 +214,11 @@ class NodeControlService
                     $seenRows[$rowKey] = true;
                     $userId = (int) $values['user_id'];
                     $generation = (int) $values['generation'];
+                    if (isset($values['captured_at'])) {
+                        $stamped = true;
+                        $at = min($now, (int) $values['captured_at']);
+                        $samples = $values['samples'] ?? null;
+                    }
                     $values = [$values['u'], $values['d']];
                 }
                 if (!is_array($values) || count($values) !== 2 || !is_numeric($values[0]) || !is_numeric($values[1])) {
@@ -216,22 +226,76 @@ class NodeControlService
                 }
                 $rawUp = max(0, (int) $values[0]);
                 $rawDown = max(0, (int) $values[1]);
-                $up = (int) round($rawUp * $rate);
-                $down = (int) round($rawDown * $rate);
+                $minute = intdiv($at, 60);
+                $rate = $rates[$minute] ??= $node->effectiveRate($at);
+                $recordAt = $days[$minute] ??= strtotime(date('Y-m-d', $at));
                 $serverUp += $rawUp;
                 $serverDown += $rawDown;
-
-                // Conditional UPDATE both locks the account and prevents a late packet from crossing its generation.
-                $charged = DB::table('v2_user')->where('id', (int) $userId)
-                    ->when($hasGenerations, fn ($q) => $q->where('subscription_generation', $generation))
-                    ->incrementEach(['u' => $up, 'd' => $down], ['t' => $now]);
-                if ($charged && isset($reservedIds[(int) $userId])) app(SubscriptionReservationService::class)->activateIfDue((int) $userId);
-                $this->upsertUserStat((int) $userId, $rate, $up, $down, $recordAt, $now);
+                $daily[$recordAt] ??= [0, 0];
+                $daily[$recordAt][0] += $rawUp;
+                $daily[$recordAt][1] += $rawDown;
+                // Historical stats include late usage. Quota belongs only to the current period.
+                $up = (int) round($rawUp * $rate);
+                $down = (int) round($rawDown * $rate);
+                $key = $userId.':'.$rate.':'.$recordAt;
+                $stats[$key] ??= [$userId, $rate, $recordAt, 0, 0];
+                $stats[$key][3] += $up;
+                $stats[$key][4] += $down;
+                $marker = $stamped ? ($markers[$userId] ?? null) : null;
+                if ($marker) {
+                    $current = (int) $marker->subscription_generation;
+                    $reset = (int) $marker->last_reset_at;
+                    $beforeSync = $generation !== $current || $generation === 0;
+                    if ($generation !== $current) {
+                        // A manual/periodic reset can precede the next node user sync.
+                        // Never bridge an actual subscription replacement.
+                        if ($generation + 1 !== $current || (int) $marker->v2ray_reset_generation !== $current || $at <= $reset) continue;
+                        $generation = $current;
+                    } elseif ($generation === 0 && $at <= $reset) {
+                        continue;
+                    }
+                    if ($samples && $reset && $beforeSync) {
+                        $rawUp = $rawDown = 0;
+                        foreach ($samples as [$when, $sent, $received]) {
+                            if ($when <= $reset) continue;
+                            $rawUp += $sent;
+                            $rawDown += $received;
+                        }
+                        $up = (int) round($rawUp * $rate);
+                        $down = (int) round($rawDown * $rate);
+                    }
+                }
+                $key = $userId.':'.$generation;
+                $charges[$key] ??= [$userId, $generation, 0, 0, 0];
+                $charges[$key][2] += $up;
+                $charges[$key][3] += $down;
+                $charges[$key][4] = max($charges[$key][4], $at);
             }
-
+            $pending = [];
+            foreach ($charges as $charge) {
+                $userId = (int) $charge[0];
+                $reserved = isset($reservedIds[$userId]);
+                // Keep report order across period changes. A reservation needs an
+                // individual affected-row result and may activate the next period.
+                if ($pending && ($reserved || isset($pending[$userId]) || count($pending) >= 100)) {
+                    $this->chargeBatch($pending, $hasGenerations, $versioned);
+                    $pending = [];
+                }
+                if ($reserved) {
+                    if ($this->chargeBatch([$userId => $charge], $hasGenerations, $versioned)) {
+                        app(SubscriptionReservationService::class)->activateIfDue($userId);
+                    }
+                } else {
+                    $pending[$userId] = $charge;
+                }
+            }
+            if ($pending) $this->chargeBatch($pending, $hasGenerations, $versioned);
+            $this->upsertUserStats($stats, $now);
             if ($serverUp || $serverDown) {
                 DB::table('v2_server')->where('id', $node->id)->incrementEach(['u' => $serverUp, 'd' => $serverDown]);
-                $this->upsertServerStat($node, $serverUp, $serverDown, $recordAt, $now);
+                foreach ($daily as $recordAt => [$up, $down]) {
+                    $this->upsertServerStat($node, $up, $down, $recordAt, $now);
+                }
             }
         }, 3);
     }
@@ -290,16 +354,54 @@ class NodeControlService
         return base64_encode(substr(md5((string) $timestamp), 0, $length));
     }
 
-    private function upsertUserStat(int $userId, float $rate, int $up, int $down, int $recordAt, int $now): void
+    /** @param array<int, array{int, int, int, int, int}> $charges One period per user. */
+    private function chargeBatch(array $charges, bool $hasGenerations, bool $versioned): int
     {
-        $where = ['user_id' => $userId, 'server_rate' => $rate, 'record_at' => $recordAt, 'record_type' => 'd'];
-        // Let the unique key resolve the column's stored precision. A separate
-        // WHERE using the original rate can miss a DECIMAL-rounded row.
-        DB::table('v2_stat_user')->upsert(
-            [[...$where, 'u' => $up, 'd' => $down, 'created_at' => $now, 'updated_at' => $now]],
-            ['user_id', 'server_rate', 'record_at', 'record_type'],
-            ['u' => DB::raw('u + '.$up), 'd' => DB::raw('d + '.$down), 'updated_at' => $now],
-        );
+        // Only integer keys and counters enter these expressions. Resolve both
+        // the period and the newest timestamp inside the atomic UPDATE.
+        $expression = static function (int $column) use ($charges): string {
+            $cases = [];
+            foreach ($charges as $id => $charge) {
+                $value = $charge[$column];
+                if (!is_int($value)) throw new \OverflowException('Invalid traffic counter');
+                $cases[] = "WHEN $id THEN $value";
+            }
+            return 'CASE id '.implode(' ', $cases).' END';
+        };
+        $users = DB::table('v2_user')->whereIntegerInRaw('id', array_keys($charges));
+        if ($hasGenerations) {
+            $users->where(function ($period) use ($expression, $versioned) {
+                $period->whereRaw('subscription_generation = ('.$expression(1).')');
+                if (!$versioned) $period->orWhereColumn('v2ray_legacy_generation', 'subscription_generation');
+            });
+        }
+        $at = $expression(4);
+        return $users->update([
+            'u' => DB::raw('u + ('.$expression(2).')'),
+            'd' => DB::raw('d + ('.$expression(3).')'),
+            't' => DB::raw("CASE WHEN t > ($at) THEN t ELSE ($at) END"),
+        ]);
+    }
+
+    private function upsertUserStats(array $stats, int $now): void
+    {
+        $mysql = in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true);
+        foreach (array_chunk($stats, 100) as $chunk) {
+            $rows = [];
+            foreach ($chunk as [$userId, $rate, $recordAt, $up, $down]) {
+                $rows[] = [
+                    'user_id' => (int) $userId, 'server_rate' => $rate, 'record_at' => $recordAt, 'record_type' => 'd',
+                    'u' => $up, 'd' => $down, 'created_at' => $now, 'updated_at' => $now,
+                ];
+            }
+            // The unique key resolves stored DECIMAL precision. Add each
+            // incoming row's own deltas, including on conflict within a batch.
+            DB::table('v2_stat_user')->upsert($rows, ['user_id', 'server_rate', 'record_at', 'record_type'], [
+                'u' => DB::raw($mysql ? 'u + VALUES(u)' : 'v2_stat_user.u + excluded.u'),
+                'd' => DB::raw($mysql ? 'd + VALUES(d)' : 'v2_stat_user.d + excluded.d'),
+                'updated_at' => $now,
+            ]);
+        }
     }
 
     private function upsertServerStat(ProxyServer $node, int $up, int $down, int $recordAt, int $now): void

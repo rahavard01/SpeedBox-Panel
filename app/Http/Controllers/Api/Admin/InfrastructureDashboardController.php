@@ -35,21 +35,27 @@ class InfrastructureDashboardController extends Controller
         $node = $data['type'] === 'node';
         $table = $node ? 'v2_stat_server' : 'v2_stat_user';
         $idColumn = $node ? 'server_id' : 'user_id';
-        $current = DB::table($table)->where('record_type', 'd')->where('record_at', '>=', $start->timestamp)
+        $current = DB::table($table)->where('record_type', 'd')
+            ->when(!$node, fn ($query) => $query->whereNotIn('user_id',
+                DB::table('v2_user')->select('id')->where('service_type', 'smartdns')))
+            ->where('record_at', '>=', $start->timestamp)
             ->where('record_at', '<', $end->timestamp)->selectRaw("{$idColumn} as id, SUM(u) as upload, SUM(d) as download, SUM(u + d) as value")
             ->groupBy($idColumn)->orderByDesc('value')->orderBy($idColumn)->limit(10)->get();
         $previous = DB::table($table)->where('record_type', 'd')->where('record_at', '>=', $previousStart->timestamp)
             ->where('record_at', '<', $start->timestamp)->whereIn($idColumn, $current->pluck('id'))
             ->selectRaw("{$idColumn} as id, SUM(u + d) as value")->groupBy($idColumn)->get()->keyBy('id');
-        $names = DB::table($node ? 'v2_server' : 'v2_user')->whereIn('id', $current->pluck('id'))->pluck($node ? 'name' : 'email', 'id');
-        $rows = $current->map(function ($row) use ($previous, $names, $node) {
+        $entities = DB::table($node ? 'v2_server' : 'v2_user')->whereIn('id', $current->pluck('id'))
+            ->get($node ? ['id', 'name'] : ['id', 'email', 'service_type'])->keyBy('id');
+        $rows = $current->map(function ($row) use ($previous, $entities, $node) {
             $old = (int) ($previous[$row->id]->value ?? 0);
-            $name = $names[$row->id] ?? ($node ? 'نود '.$row->id : 'کاربر '.$row->id);
+            $entity = $entities->get($row->id);
+            $name = $node ? ($entity->name ?? 'نود '.$row->id) : ($entity->email ?? 'کاربر '.$row->id);
             if (!$node) {
                 // Match the existing Panel's Ct() account label, rather than showing an email.
                 $name = preg_replace('/\.com/', '', preg_replace('/@/', '-', $name, 1), 1);
             }
-            return ['id' => (string) $row->id, 'name' => $name, 'value' => (int) $row->value,
+            return [...($node ? [] : ['service_type' => $entity ? ($entity->service_type ?? 'v2ray') : null]),
+                'id' => (string) $row->id, 'name' => $name, 'value' => (int) $row->value,
                 'upload' => (int) $row->upload, 'download' => (int) $row->download, 'previousValue' => $old,
                 'change' => $old > 0 ? round(((int) $row->value - $old) / $old * 100, 1) : 0];
         });

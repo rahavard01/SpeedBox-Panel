@@ -3,13 +3,17 @@ const speedboxServerSections = [
   { view: 'overview', label: 'داشبورد', icon: 'chart-line' },
   { view: 'configuration', label: 'پیکربندی سیستم', icon: 'cogs' },
   { view: 'servers', label: 'مدیریت سرورها', icon: 'server' },
-  { view: 'nodes', label: 'مدیریت نودها', icon: 'project-diagram' },
+  { view: 'tunnels', label: 'مدیریت تونل‌ها', icon: 'exchange-alt' },
+  { view: 'plans', label: 'مدیریت پلن‌ها', icon: 'tags' },
+  { view: 'nodes', label: 'مدیریت نودهای V2Ray', icon: 'project-diagram' },
+  { view: 'routing', label: 'گروه‌های دسترسی و مسیریابی V2Ray', icon: 'route' },
+  { view: 'emergency-configs', label: 'کانفیگ‌های اضطراری V2Ray', icon: 'life-ring' },
   { view: 'wireguard', label: 'مدیریت WireGuard', service: 'WireGuard', icon: 'shield-alt' },
   { view: 'anyconnect', label: 'مدیریت AnyConnect', service: 'AnyConnect', icon: 'shield-alt' },
-  { view: 'plans', label: 'مدیریت پلن‌ها', icon: 'tags' },
-  { view: 'routing', label: 'گروه‌های دسترسی و مسیریابی', icon: 'route' },
-  { view: 'tunnels', label: 'مدیریت تونل‌ها', icon: 'exchange-alt' },
-  { view: 'emergency-configs', label: 'کانفیگ‌های اضطراری', icon: 'life-ring' }
+  { view: 'openvpn', label: 'مدیریت OpenVPN', service: 'OpenVPN', icon: 'shield-alt' },
+  { view: 'ipsec', label: 'مدیریت IPsec', service: 'IPsec', icon: 'shield-alt' },
+  { view: 'outline', label: 'مدیریت Outline', service: 'Outline', icon: 'shield-alt' },
+  { view: 'smartdns', label: 'مدیریت Smart DNS', service: 'Smart DNS', icon: 'globe' }
 ];
 const speedboxConfigurationAliases = ['site-settings','security-settings','subscription-settings','server-settings','subscription-templates','settings'];
 window.__SPEEDBOX_SERVER_MENU__ = ({ element, component, link, slot }) =>
@@ -17,7 +21,8 @@ window.__SPEEDBOX_SERVER_MENU__ = ({ element, component, link, slot }) =>
     class: 'drawer-link', 'data-speedbox-view': item.view,
     to: item.view === 'overview' ? '/admin/infrastructure' : '/admin/infrastructure/' + item.view
   }, { default: slot(() => [
-    element('span', item.service ? { dir: 'rtl' } : null, item.service ? ['مدیریت ', element('bdi', { dir: 'ltr' }, item.service)] : item.label),
+    element('span', { dir: 'rtl' }, item.service ? ['مدیریت ', element('bdi', { dir: 'ltr' }, item.service)]
+      : item.label),
     element('i', { class: 'fas fa-' + item.icon, 'aria-hidden': 'true' })
   ]) }));
 let speedboxPanelVue;
@@ -183,8 +188,21 @@ window.__SPEEDBOX_TARIFF_PLAN_SELECT__ = {
     const mobile = window.__SPEEDBOX_USE_MOBILE__();
     const close = (focus = false) => { open.value = false; if (focus === true) trigger.value?.focus({preventScroll:true}); };
     const focusOption = index => nextTick(() => {
-      const options = wrapper.value?.querySelectorAll('[role=option]') || [];
-      options[Math.max(0, Math.min(index, options.length - 1))]?.focus();
+      if (!open.value) return;
+      const menu = wrapper.value?.querySelector('[role=listbox]');
+      const options = menu?.querySelectorAll('[role=option]') || [];
+      const option = options[Math.max(0, Math.min(index, options.length - 1))];
+      if (!option) return;
+
+      option.focus({ preventScroll: true });
+      const optionRect = option.getBoundingClientRect();
+      const menuTop = menu.getBoundingClientRect().top + menu.clientTop;
+      const menuBottom = menuTop + menu.clientHeight;
+      if (optionRect.top < menuTop) {
+        menu.scrollTop += optionRect.top - menuTop;
+      } else if (optionRect.bottom > menuBottom) {
+        menu.scrollTop += optionRect.bottom - menuBottom;
+      }
     });
     const show = () => {
       open.value = true;
@@ -209,7 +227,7 @@ window.__SPEEDBOX_TARIFF_PLAN_SELECT__ = {
       if (!option?.service_type || option.plan_name == null) return element('span', { dir: 'auto' }, option?.label || props.label || 'انتخاب پلن');
       const separator = () => element('span', { class: 'tariff-plan-separator', 'aria-hidden': 'true' }, '·');
       return element('span', { class: 'tariff-plan-label', dir: 'ltr' }, [
-        element('bdi', { class: 'tariff-plan-protocol', dir: 'ltr' }, ({wireguard: 'WireGuard', anyconnect: 'AnyConnect'}[option.service_type] || 'V2Ray')), separator(),
+        element('bdi', { class: 'tariff-plan-protocol', dir: 'ltr' }, ({wireguard: 'WireGuard', anyconnect: 'AnyConnect', openvpn: 'OpenVPN', ikev2: 'IKEv2', l2tp: 'L2TP/IPsec', outline: 'Outline', smartdns: 'Smart DNS'}[option.service_type] || 'V2Ray')), separator(),
         element('bdi', { class: 'tariff-plan-title', dir: 'auto' }, option.plan_name), separator(),
         element('bdi', { class: 'tariff-plan-traffic', dir: 'ltr' }, option.traffic_label || '')
       ]);

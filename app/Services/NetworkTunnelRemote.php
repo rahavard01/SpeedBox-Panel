@@ -2,6 +2,7 @@
 namespace App\Services;
 
 use App\Models\ManagedServer;
+use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 /** Versioned artifacts over the existing SSH connection; no public control API. */
@@ -73,19 +74,50 @@ PY;
                 $manifest=json_decode(file_get_contents(base_path(($engine==='wattunnel'?'wattunnel':'gost').'-dist/manifest.json')),true,32,JSON_THROW_ON_ERROR);
                 $arch=match(trim($this->ssh->run($server,'uname -m',20))){'x86_64'=>'amd64','aarch64','arm64'=>'arm64',default=>throw new RuntimeException('معماری سرور پشتیبانی نمی‌شود.')};
                 $entry=($engine==='wattunnel'?($manifest['archives'][$arch]??null):($manifest['artifacts'][$version][$arch]??null))??throw new RuntimeException('بستهٔ این نسخه موجود نیست.');
-                $local=base_path(($engine==='wattunnel'?'wattunnel':'gost').'-dist/'.$entry['file']);
-                if(!is_file($local)||!hash_equals($entry['sha256'],hash_file('sha256',$local)))throw new RuntimeException('صحت بستهٔ موتور تأیید نشد.');
                 $target='/opt/speedbox-network/'.($engine==='wattunnel'?'wattun-':'gost-').$version;
                 $current=trim($this->ssh->run($server,$sudo.'sh -c '.escapeshellarg('if [ -f '.$target.' ]; then sha256sum '.$target.' | cut -d " " -f 1; fi'),20));
                 if($current!==''&&!hash_equals($entry['binary_sha256'],$current))throw new RuntimeException('فایل نسخه نصب‌شده با بسته بررسی‌شده متفاوت است؛ فایل موجود خودکار جایگزین نشد.');
                 if($current==='') {
+                    $local = $this->engineArchive($engine, $entry);
                     $this->ssh->upload($server,$local,$dir.'/binary.gz');
-                    $script='set -eu; test "$(sha256sum '.escapeshellarg($dir.'/binary.gz').' | cut -d " " -f 1)" = '.escapeshellarg($entry['sha256']).'; '
-                        .'gzip -dc '.escapeshellarg($dir.'/binary.gz').' > '.escapeshellarg($target.'.new').'; '
-                        .'test "$(sha256sum '.escapeshellarg($target.'.new').' | cut -d " " -f 1)" = '.escapeshellarg($entry['binary_sha256']).'; '
-                        .'chmod 0755 '.escapeshellarg($target.'.new').'; mv '.escapeshellarg($target.'.new').' '.escapeshellarg($target).';';
+                    $archive = escapeshellarg($dir.'/binary.gz');
+                    $extract = ($entry['format'] ?? 'gzip') === 'tar.gz' ? 'tar -xOzf '.$archive.' gost' : 'gzip -dc '.$archive;
+                    $script='set -eu; test "$(sha256sum '.$archive.' | cut -d " " -f 1)" = '.escapeshellarg($entry['sha256']).'; '
+                        .'stage=$(mktemp /opt/speedbox-network/.engine.XXXXXXXX); trap \'rm -f "$stage"\' EXIT; '
+                        .$extract.' > "$stage"; '
+                        .'test "$(sha256sum "$stage" | cut -d " " -f 1)" = '.escapeshellarg($entry['binary_sha256']).'; '
+                        .'chmod 0755 "$stage"; mv "$stage" '.escapeshellarg($target).';';
                     $this->ssh->run($server,$sudo.'sh -c '.escapeshellarg($script),90);
                 }
+    }
+
+    private function engineArchive(string $engine, array $entry): string
+    {
+        $bundled = base_path(($engine === 'wattunnel' ? 'wattunnel' : 'gost').'-dist/'.$entry['file']);
+        if (is_file($bundled) && hash_file('sha256', $bundled) === $entry['sha256']) return $bundled;
+        if ($engine !== 'gost' || ($entry['format'] ?? '') !== 'tar.gz') {
+            throw new RuntimeException('صحت بستهٔ موتور تأیید نشد.');
+        }
+
+        $cache = storage_path('app/private/gost-dist');
+        if (!is_dir($cache) && !@mkdir($cache, 0700, true) && !is_dir($cache)) {
+            throw new RuntimeException('مسیر بستهٔ GOST قابل ساخت نیست.');
+        }
+        $archive = $cache.'/'.$entry['file'];
+        if (is_file($archive) && hash_file('sha256', $archive) === $entry['sha256']) return $archive;
+
+        $temporary = tempnam($cache, '.release-');
+        if ($temporary === false) throw new RuntimeException('فایل موقت بستهٔ GOST قابل ساخت نیست.');
+        try {
+            $response = Http::connectTimeout(10)->timeout(60)->withOptions(['sink' => $temporary])->get($entry['source']);
+            if (!$response->ok() || hash_file('sha256', $temporary) !== $entry['sha256']) {
+                throw new RuntimeException('صحت بستهٔ دریافت‌شدهٔ GOST تأیید نشد.');
+            }
+            if (!rename($temporary, $archive)) throw new RuntimeException('ذخیرهٔ بستهٔ GOST کامل نشد.');
+            return $archive;
+        } finally {
+            if (is_file($temporary)) unlink($temporary);
+        }
     }
 
     /** Test helper and immutable engine artifacts only: never restart the tunnel daemon. */
@@ -100,11 +132,7 @@ PY;
             $versions=$engine==='gost'?\App\Support\NetworkTunnelRules::VERSIONS:[\App\Support\WatTunnelRules::VERSION];
             foreach($versions as $version) {
                 $entries=$engine==='wattunnel'?$manifest['archives']:$manifest['artifacts'][$version];$hashes=[];
-                foreach($entries as $arch=>$entry) {
-                    $archive=base_path(($engine==='wattunnel'?'wattunnel':'gost').'-dist/'.$entry['file']);
-                    if(!hash_equals($entry['sha256'],hash_file('sha256',$archive)))throw new RuntimeException('صحت بستهٔ موتور تأیید نشد.');
-                    $hashes[$arch]=$entry['binary_sha256'];
-                }
+                foreach($entries as $arch=>$entry) $hashes[$arch]=$entry['binary_sha256'];
                 $files['/opt/speedbox-network/'.($engine==='wattunnel'?'wattun-':'gost-').$version]=['sha256'=>$hashes,'executable'=>true];
             }
         }

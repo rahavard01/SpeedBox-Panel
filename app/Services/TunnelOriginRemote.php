@@ -48,8 +48,39 @@ PY;
         $probe=json_decode($this->ssh->run($server,$command,65,json_encode($request,JSON_THROW_ON_ERROR)),true,16,JSON_THROW_ON_ERROR);
         if(($probe['ok']??false)!==true || empty($probe['data']['ready']))throw new RuntimeException('مسیر انتقال هویت مبدأ پیش از فعال‌سازی تأیید نشد.');
         $request['action']='origin-activate';
+        if (($settings['source_identity_mode'] ?? 'origin') === 'proxy-v2') {
+            $foreign = $t->foreign;
+            $prefix = $foreign->ssh_user === 'root' ? '' : 'sudo -n ';
+            $remote = $prefix.'python3 /opt/speedbox-origin/host.py '.$backend.' -';
+            $receiver = json_decode($this->ssh->run($foreign, $remote, 30,
+                json_encode($request, JSON_THROW_ON_ERROR)), true, 16, JSON_THROW_ON_ERROR);
+            if (($receiver['ok'] ?? false) !== true || empty($receiver['data']['active'])) {
+                throw new RuntimeException('ورودی خصوصی بازیابی IP در مقصد فعال نشد.');
+            }
+        }
         $answer=json_decode($this->ssh->run($server,$command,30,json_encode($request,JSON_THROW_ON_ERROR)),true,16,JSON_THROW_ON_ERROR);
         if(($answer['ok']??false)!==true || empty($answer['data']['active']))throw new RuntimeException('ورودی تونل پس از آماده‌شدن هویت نود فعال نشد.');
+        if (($settings['source_identity_mode'] ?? '') === 'routed') {
+            $foreign = $t->foreign;
+            $remote = ($foreign->ssh_user==='root'?'':'sudo -n ').'python3 /opt/speedbox-origin/host.py '.$backend.' -';
+            try {
+                $request['action']='origin-route-enable';
+                $payload=json_encode($request, JSON_THROW_ON_ERROR);
+                foreach ([[$foreign,$remote],[$server,$command]] as [$host,$worker]) {
+                    $result=json_decode($this->ssh->run($host,$worker,35,$payload),true,16,JSON_THROW_ON_ERROR);
+                    if (($result['ok']??false)!==true || empty($result['data']['active'])) throw new RuntimeException('رابط مسیریابی آماده نیست.');
+                }
+            } catch (\Throwable) {
+                $request['action']='origin-route-disable';
+                $payload=json_encode($request, JSON_THROW_ON_ERROR);
+                // Remove the redirection before the return route. The
+                // authenticated listeners remain ready on the original ports.
+                foreach ([[$server,$command],[$foreign,$remote]] as [$host,$worker]) {
+                    $result=json_decode($this->ssh->run($host,$worker,30,$payload),true,16,JSON_THROW_ON_ERROR);
+                    if (($result['ok']??false)!==true) throw new RuntimeException('برگشت به مسیر Origin تأیید نشد.');
+                }
+            }
+        }
     }
 
     /** A node behind a newly upgraded mapping must load its committed policy.

@@ -81,6 +81,7 @@ class WalletReceiptService
 
                 // آپدیت همان ردیف تراکنش
                 DB::table('panel_transactions')->where('id', $pendingTx->id)->update([
+                    'amount'            => $amount,
                     'status'            => 'success',
                     
                     'balance_before'    => (string) $before,
@@ -156,6 +157,7 @@ class WalletReceiptService
             $wr->notified_at = null;
             $wr->save();
 
+            \App\Services\Growth\PartnerCampaigns::afterPayment($txId);
             return ['ok'=>true, 'code'=>'OK', 'status'=>'verified', 'receipt_id'=>$wr->id];
         });
     }

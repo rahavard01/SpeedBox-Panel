@@ -19,7 +19,7 @@ const reservationRegions=/(?:account-reservation|reservation-heading|reservation
 // Discover their Vue scopes from stable component selectors, so rebuilding a
 // component cannot silently leave its wide-screen rules attached to an old ID.
 // Nested controls have independent scopes, including their teleported dialogs.
-const representativeMarkers=/\.(?:login-container|kpi-grid|topup-root|announce-excerpt|video-wrap|tickets-filter-wrap|mobile-agent-header|userbot-top-table|sms-device-manager)\b/;
+const representativeMarkers=/\.(?:login-container|kpi-grid|topup-root|announce-excerpt|video-wrap|tickets-filter-wrap|mobile-agent-header|userbot-top-table|sms-device-manager|file-picker)\b/;
 const shellRegions=/\.(?:profile-dropdown|pd-[\w-]+|drawer-(?:submenu|sublink|wallet[\w-]*)|sub-dot|edit-form|edit-row|edit-label|edit-input|pw-wrap|pw-toggle|method-text1?)\b/;
 
 export function scaleValue(value){
@@ -102,8 +102,10 @@ export function integrateWideLayout(root){
   const manifest=JSON.parse(read('public/build/manifest.json'));
   const sources=[];
   for(const [entry,asset] of Object.entries(manifest)){
-    if(entry!=='resources/js/app.js'&&!/^resources\/js\/pages\/admin\//.test(entry))continue;
-    for(const css of asset.css||[])sources.push({name:'public/build/'+css,kind:entry==='resources/js/app.js'||entry==='resources/js/pages/admin/Dashboard.vue'?'app':'page'});
+    const sharedFilePicker=asset.name==='PanelFilePicker';
+    if(!sharedFilePicker&&entry!=='resources/js/app.js'&&!/^resources\/js\/pages\/admin\//.test(entry))continue;
+    const kind=sharedFilePicker||entry==='resources/js/app.js'||entry==='resources/js/pages/admin/Dashboard.vue'?'app':'page';
+    for(const css of asset.css||[])sources.push({name:'public/build/'+css,kind});
   }
   const rows=[];
   for(const source of sources)rows.push(...stylesheetRows(postcss,read(source.name),source.kind));
@@ -128,6 +130,7 @@ export function integrateWideLayout(root){
   // The public subscription is a standalone Blade page, outside the app bundle.
   const subscription=read('resources/views/client/subscribe.blade.php');
   const subscriptionRows=[];
+  subscriptionRows.push(...stylesheetRows(postcss,read('public/speedbox/subscription-guide.css'),'subscription'));
   for(const block of subscription.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)){
     if(block[1].includes('@font-face'))continue;
     const style=block[1].replace(/\{\{[\s\S]*?\}\}/g,'var(--speedbox-template-value)');

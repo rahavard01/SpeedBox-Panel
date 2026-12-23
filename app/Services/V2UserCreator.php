@@ -45,7 +45,8 @@ class V2UserCreator
         ?int $customTrafficGb = null,
         ?array $accountSnapshot = null,
         ?int $panelOwnerId = null,
-        ?string $customUsername = null
+        ?string $customUsername = null,
+        ?int $botOrderId = null
     ): array
     {
         if ($customUsername !== null) {
@@ -58,7 +59,7 @@ class V2UserCreator
                 'count.in' => 'نام کاربری دلخواه فقط برای ساخت تکی قابل استفاده است.',
             ])->validate();
         }
-        return DB::transaction(function () use ($panelCode, $v2PlanId, $count, $planKey, $noExpire, $customTrafficGb, $accountSnapshot, $panelOwnerId, $customUsername) {
+        return DB::transaction(function () use ($panelCode, $v2PlanId, $count, $planKey, $noExpire, $customTrafficGb, $accountSnapshot, $panelOwnerId, $customUsername, $botOrderId) {
             $panelCode = trim($panelCode);
             if ($customUsername !== null && strlen($customUsername.'@'.$panelCode.'.com') > 64) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['custom_username' => 'نام کاربری برای این کد پنل طولانی است؛ نام کوتاه‌تری وارد کنید.']);
@@ -69,7 +70,7 @@ class V2UserCreator
             if ($panelOwnerId !== null && (!$owner || (string) $owner->code !== $panelCode)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['panel_code' => 'کد پنل تغییر کرده است؛ صفحه را تازه‌سازی کنید']);
             }
-            $result = $this->createUsersLocked($panelCode, $v2PlanId, $count, $planKey, $noExpire, $customTrafficGb, $accountSnapshot, $customUsername);
+            $result = $this->createUsersLocked($panelCode, $v2PlanId, $count, $planKey, $noExpire, $customTrafficGb, $accountSnapshot, $customUsername, $botOrderId);
             if ($owner && (int) $owner->role !== 1 && count($result['created']) > 0) {
                 DB::table('panel_users')->where('id', $owner->id)->update(['partner_code_locked' => true]);
             }
@@ -77,7 +78,7 @@ class V2UserCreator
         });
     }
 
-    private function createUsersLocked(string $panelCode, int $v2PlanId, int $count, string $planKey, bool $noExpire, ?int $customTrafficGb, ?array $accountSnapshot, ?string $customUsername): array
+    private function createUsersLocked(string $panelCode, int $v2PlanId, int $count, string $planKey, bool $noExpire, ?int $customTrafficGb, ?array $accountSnapshot, ?string $customUsername, ?int $botOrderId): array
     {
         $created = [];
         $errors  = [];
@@ -98,6 +99,10 @@ class V2UserCreator
             }
         }
 
+        $smartDns = SubscriptionServiceType::of($plan) === 'smartdns';
+        if ($smartDns && ($noExpire || str_contains($planKey, 'noexp') || $planKey === 'volume_gig' || $customTrafficGb)) {
+            throw new \DomainException('Smart DNS فقط با طرح زمان‌دار و حجم نامحدود فروخته می‌شود.');
+        }
         $nowTs   = time();
         $isNoExp = $noExpire || str_contains($planKey, 'noexp');
         $normKey = ($planKey === '1m_noexp') ? '1m' : $planKey;
@@ -124,6 +129,8 @@ class V2UserCreator
             $transferEnableBytes = (int) round($gb * 1024 * 1024 * 1024);
         }
 
+        if ($smartDns) $transferEnableBytes = 0;
+
         $bcryptRounds = (int) env('BULK_BCRYPT_ROUNDS', 0);
         $hashOpts     = $bcryptRounds > 0 ? ['rounds' => $bcryptRounds] : [];
 
@@ -131,13 +138,25 @@ class V2UserCreator
 
         $connectionLimit = app(TariffConnectionPolicy::class)->resolve($v2PlanId, $accountSnapshot['account_tariff_group_id'] ?? null, $accountSnapshot['account_plan_key'] ?? null);
 
+        // Only an internal gift grant may override the normal test defaults.
+        $gift = $accountSnapshot['growth_trial'] ?? null;
+        if ($gift instanceof \App\Services\Growth\TrialGrant) {
+            if ($planKey !== 'test' || $count !== 1 || $gift->service !== SubscriptionServiceType::of($plan)) {
+                throw new \DomainException('طرح هدیه تغییر کرده است.');
+            }
+            $expiredTs = $nowTs + $gift->hours * 3600;
+            $transferEnableBytes = $smartDns ? 0 : $gift->mb * 1048576;
+            $connectionLimit = 1;
+        }
+
         for ($i = 0; $i < $count; $i++) {
             $attempt = 0;
             while (true) {
                 $attempt++;
 
                 $email = $customUsername !== null ? $customUsername.'@'.$panelCode.'.com' : $this->makeCandidateEmail($panelCode);
-                if ($this->emailExists($email, $customUsername !== null)) {
+                if ($this->emailExists($email, $customUsername !== null) || UserBot\BotUsername::held($email, $botOrderId)
+                    || ($customUsername !== null && DB::table('panel_users')->whereRaw('LOWER(TRIM(code)) = ?', [$customUsername])->exists())) {
                     if ($customUsername !== null) throw \Illuminate\Validation\ValidationException::withMessages(['custom_username' => 'این نام کاربری در این پنل قبلاً استفاده شده است.']);
                     if ($attempt >= $maxRetriesPerUser) { $errors[] = "unique-email-failed"; break; }
                     continue;
@@ -182,7 +201,7 @@ class V2UserCreator
                     'updated_at'       => $nowTs,
                 ];
 
-                if (\Illuminate\Support\Facades\Schema::hasColumn('v2_user', 'account_reset_traffic_method')) $insert['account_reset_traffic_method'] = $planKey === 'volume_gig' ? 2 : (int) ($plan->reset_traffic_method ?? RuntimeSetting::get('reset_traffic_method', 2));
+                if (\Illuminate\Support\Facades\Schema::hasColumn('v2_user', 'account_reset_traffic_method')) $insert['account_reset_traffic_method'] = ($planKey === 'volume_gig' || $gift instanceof \App\Services\Growth\TrialGrant) ? 2 : (int) ($plan->reset_traffic_method ?? RuntimeSetting::get('reset_traffic_method', 2));
                 $insert['next_reset_at'] = app(SubscriptionTrafficReset::class)->next((object) $insert, $plan, $nowTs);
                 $insert['last_reset_at'] = null;
                 $insert['reset_count'] = 0;
@@ -190,11 +209,19 @@ class V2UserCreator
                 try {
                     $id=DB::transaction(function()use($insert,$plan){
                     $id = DB::table('v2_user')->insertGetId($insert + ['service_type'=>SubscriptionServiceType::of($plan),'wireguard_instance_id'=>$plan->wireguard_instance_id??null,
-                        ... (SubscriptionServiceType::of($plan) === 'anyconnect' ? ['anyconnect_instance_id' => $plan->anyconnect_instance_id] : [])]);
-                    if(SubscriptionServiceType::of($plan)==='wireguard') {
+                        ...SubscriptionServiceType::binding($plan)]);
+                    if (count(VpnCountries::ids($plan))>1 && in_array($plan->service_type,['wireguard','openvpn','outline'],true)) {
+                        if ($plan->service_type === 'wireguard') WireGuardCapacity::allocateCountries(DB::table('v2_user')->find($id));
+                    } elseif(SubscriptionServiceType::of($plan)==='wireguard') {
                         app(WireGuardService::class)->provision(DB::table('v2_user')->find($id));
                     } elseif (SubscriptionServiceType::of($plan) === 'anyconnect') {
                         app(AnyConnectService::class)->provision(DB::table('v2_user')->find($id));
+                    } elseif (SubscriptionServiceType::of($plan) === 'openvpn') {
+                        app(OpenVpnService::class)->provision(DB::table('v2_user')->find($id));
+                    } elseif (SubscriptionServiceType::of($plan) === 'outline') {
+                        app(OutlineService::class)->provision(DB::table('v2_user')->find($id));
+                    } elseif (IpsecService::type($plan)) {
+                        app(IpsecService::class)->provision(DB::table('v2_user')->find($id));
                     }
                         return $id;
                     });

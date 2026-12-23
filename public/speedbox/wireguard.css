@@ -1,27 +1,29 @@
 /* Shared management and status styling for WireGuard and AnyConnect. */
-.speedbox-infrastructure #pageTitle,.infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) #modalTitle{direction:rtl;unicode-bidi:isolate}
+.speedbox-infrastructure #pageTitle,.infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) #modalTitle{direction:rtl;unicode-bidi:isolate}
 .speedbox-infrastructure :is([data-wg-new],[data-ac-new]){direction:rtl;unicode-bidi:isolate}
 .speedbox-infrastructure .wg-table .entity-loading-cell{direction:rtl;unicode-bidi:isolate}
 .speedbox-infrastructure :is([data-wg-row],[data-ac-row]) .actions{direction:rtl}
 
 .speedbox-infrastructure .wg-table .actions{flex-wrap:nowrap;white-space:nowrap}.speedbox-infrastructure .wg-table small{display:block;margin-top:.4em;color:var(--muted)}.speedbox-infrastructure .wg-table bdi{display:inline-block;white-space:nowrap}.speedbox-infrastructure .wg-error{max-width:24em;margin:.5em 0 0;color:#ff9292;unicode-bidi:plaintext;white-space:normal;overflow-wrap:anywhere}
-.anyconnect-details > [role="alert"]{unicode-bidi:plaintext;overflow-wrap:anywhere}
-.create-modal .final-qr:has(>.anyconnect-details),.create-modal .final-qr:has(>.anyconnect-details)+.final-link{box-sizing:border-box;width:min(100%,calc(320 * var(--speedbox-ui-unit,1px)));min-width:0;justify-self:center}
+.account-connection-body > [role="alert"]{unicode-bidi:plaintext}
+.create-modal .final-qr:has(>.account-connection-card),.create-modal .final-qr:has(>.account-connection-card)+.final-link{box-sizing:border-box;width:min(100%,calc(320 * var(--speedbox-ui-unit,1px)));min-width:0;justify-self:center}
 .speedbox-infrastructure .plan-name-service{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.6em}.speedbox-infrastructure .plan-service-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;height:calc(20 * var(--speedbox-ui-unit,1px));min-height:0;margin:0;padding:0 calc(7 * var(--speedbox-ui-unit,1px));border:1px solid;border-radius:calc(5 * var(--speedbox-ui-unit,1px));font-family:Arial,sans-serif;font-size:calc(10 * var(--speedbox-ui-unit,1px))!important;font-weight:500;line-height:1;vertical-align:middle;flex:0 0 auto;white-space:nowrap}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal){width:min(calc(576 * var(--speedbox-ui-unit,1px)),94vw);max-width:calc(576 * var(--speedbox-ui-unit,1px));min-width:0;padding:calc(18 * var(--speedbox-ui-unit,1px))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .form-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:calc(20 * var(--speedbox-ui-unit,1px))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .field{display:grid;grid-template-columns:minmax(0,1fr);gap:calc(9 * var(--speedbox-ui-unit,1px));min-width:0;text-align:right}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .field>label{font-size:calc(12 * var(--speedbox-ui-unit,1px))!important;padding:0;line-height:1.5;text-align:right}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .wg-field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:calc(16 * var(--speedbox-ui-unit,1px));align-items:start;min-width:0}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .field :is(input,select){box-sizing:border-box;width:100%;min-width:0;height:calc(38 * var(--speedbox-ui-unit,1px));padding:calc(8 * var(--speedbox-ui-unit,1px)) calc(12 * var(--speedbox-ui-unit,1px));font-size:calc(11 * var(--speedbox-ui-unit,1px))!important;border-radius:calc(10 * var(--speedbox-ui-unit,1px))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .wg-advanced{border-top:1px dashed #ffffff30;padding-top:calc(16 * var(--speedbox-ui-unit,1px))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .wg-advanced summary{cursor:pointer;font-size:calc(12 * var(--speedbox-ui-unit,1px));font-weight:600;padding-block:calc(8 * var(--speedbox-ui-unit,1px))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .wg-advanced[open]>.wg-field-row{margin-top:calc(16 * var(--speedbox-ui-unit,1px))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .form-actions>.button{min-height:calc(38 * var(--speedbox-ui-unit,1px));padding:calc(8 * var(--speedbox-ui-unit,1px)) calc(20 * var(--speedbox-ui-unit,1px));font-size:calc(12 * var(--speedbox-ui-unit,1px))!important;border-radius:calc(10 * var(--speedbox-ui-unit,1px))}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal){width:min(calc(576 * var(--speedbox-ui-unit,1px)),94vw);max-width:calc(576 * var(--speedbox-ui-unit,1px));min-width:0;padding:calc(18 * var(--speedbox-ui-unit,1px))}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .form-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:calc(20 * var(--speedbox-ui-unit,1px))}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .field{display:grid;grid-template-columns:minmax(0,1fr);gap:calc(9 * var(--speedbox-ui-unit,1px));min-width:0;text-align:right}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .field>label{font-size:calc(12 * var(--speedbox-ui-unit,1px))!important;padding:0;line-height:1.5;text-align:right}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .wg-field-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:calc(16 * var(--speedbox-ui-unit,1px));align-items:start;min-width:0}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .field :is(input,select){box-sizing:border-box;width:100%;min-width:0;height:calc(38 * var(--speedbox-ui-unit,1px));padding:calc(8 * var(--speedbox-ui-unit,1px)) calc(12 * var(--speedbox-ui-unit,1px));font-size:calc(11 * var(--speedbox-ui-unit,1px))!important;border-radius:calc(10 * var(--speedbox-ui-unit,1px))}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .wg-advanced{border-top:1px dashed #ffffff30;padding-top:calc(16 * var(--speedbox-ui-unit,1px))}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .wg-advanced summary{cursor:pointer;font-size:calc(12 * var(--speedbox-ui-unit,1px));font-weight:600;padding-block:calc(8 * var(--speedbox-ui-unit,1px))}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .wg-advanced[open]>.wg-field-row{margin-top:calc(16 * var(--speedbox-ui-unit,1px))}
+.speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .wg-advanced .field:has(>input[name="mtu"]){grid-column:1/-1}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal,.smartdns-engine-modal) .form-actions>.button{min-height:calc(38 * var(--speedbox-ui-unit,1px));padding:calc(8 * var(--speedbox-ui-unit,1px)) calc(20 * var(--speedbox-ui-unit,1px));font-size:calc(12 * var(--speedbox-ui-unit,1px))!important;border-radius:calc(10 * var(--speedbox-ui-unit,1px))}
 :root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal .plan-service-field{grid-column:1/-1}
-:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) [hidden],:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal .field[hidden]{display:none!important}
-@media(max-width:600px){:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal .form-grid,:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal) .wg-field-row{grid-template-columns:minmax(0,1fr)}}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal :is(.plan-service-field,[data-plan-service="outline"] .plan-reset-field){grid-column:1/-1}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) [hidden],:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal :is(.field,.plan-form-hint)[hidden]{display:none!important}
+@media(max-width:600px){:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.plan-modal .form-grid,:root:root body .speedbox-infrastructure-overlay .infrastructure-modal:is(.wireguard-modal,.anyconnect-modal,.openvpn-modal,.ipsec-modal,.outline-modal,.smartdns-modal) .wg-field-row{grid-template-columns:minmax(0,1fr)}}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.smartdns-modal [data-doh-settings] > .wg-field-row{grid-template-columns:repeat(2,minmax(0,1fr))}
 
 /* Match the tariff header badges and the panel's shared dropdown on all displays. */
 :root:root body .settings-final .tariff-group-card .tariff-service-select{--sb-service-shadow:none;position:relative;flex:0 0 auto;width:calc(112 * var(--speedbox-ui-unit,1px));min-width:0;height:calc(34 * var(--speedbox-ui-unit,1px));box-sizing:border-box}
@@ -52,10 +54,14 @@
 :root:root body .account-service-badge{display:inline-flex;align-items:center;justify-content:center;
   box-sizing:border-box;vertical-align:middle;height:calc(24 * var(--speedbox-ui-unit,1px));min-height:calc(24 * var(--speedbox-ui-unit,1px));
   padding:0 calc(10 * var(--speedbox-ui-unit,1px));
-  border:1px solid #6d6d6d;border-radius:999px;background:rgba(13,13,13,.12);
-  box-shadow:0 0 calc(10 * var(--speedbox-ui-unit,1px)) rgba(0,132,255,.5);
-  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#fff;
+  border:1px solid #6d6d6d;border-radius:999px;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
   font-family:Arial,system-ui,sans-serif;font-size:calc(10 * var(--speedbox-ui-unit,1px));font-weight:700;line-height:1;white-space:nowrap}
+:root:root body :is(.account-service-badge,.account-service-plan-badge){
+  border-color:#6d6d6d;background:rgba(13,13,13,.12);color:#fff;
+  box-shadow:0 0 calc(10 * var(--speedbox-ui-unit,1px)) calc(1 * var(--speedbox-ui-unit,1px))
+    var(--sb-service-glow,rgba(0,132,255,.6))}
+:root:root body .expiry-badge.reservation-expiry-badge{border:1px solid #6d6d6d}
 :root:root body .account-service-badge .account-service-label{display:block;flex:none;font:inherit;line-height:1;transform:translateY(.05em)}
 :root:root body table.users-table.reservation-users-table :is(th.account-service-col,td.account-service-cell){
   width:1%;min-width:0;max-width:none;padding-inline:calc(8 * var(--speedbox-ui-unit,1px));text-align:center;white-space:nowrap}
@@ -70,18 +76,12 @@
   width:calc(105 * var(--speedbox-ui-unit,1px));min-width:calc(100 * var(--speedbox-ui-unit,1px));padding-inline:calc(8 * var(--speedbox-ui-unit,1px))}
 :root:root body table.users-table.reservation-users-table:is(.admin-user-list-table,.speedbox-partner-accounts-table) :is(th,td):nth-child(10){
   width:calc(140 * var(--speedbox-ui-unit,1px));min-width:calc(132 * var(--speedbox-ui-unit,1px));padding-inline:calc(8 * var(--speedbox-ui-unit,1px))}
-:root:root body .create-modal .final-qr .wireguard-profiles .wg-profile-actions{
-  width:min(100%,calc(280 * var(--speedbox-ui-unit,1px)));max-width:100%;margin-inline:auto}
-:root:root body .create-modal .final-qr .wireguard-profiles .wg-profile-actions button{
-  width:100%;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
-
 /* Use the same QR/download rhythm and button treatment as the public subscription card. */
-:root:root body .create-modal .final-qr .wireguard-profiles .wg-profile-config{
+:root:root body .create-modal .final-qr .vpn-profiles .wg-profile-config{
   display:grid;gap:calc(14 * var(--speedbox-ui-unit,1px));width:min(100%,calc(280 * var(--speedbox-ui-unit,1px)));min-width:0;margin-inline:auto}
 :root:root body .create-modal .final-qr .wireguard-profiles .wg-profile-config img.wg-profile-qr{
   box-sizing:border-box;width:100%;max-width:100%;height:auto;padding:0;margin:0}
-:root:root body .create-modal .final-qr .wireguard-profiles .wg-profile-config .wg-profile-actions{width:100%;margin:0}
-:root:root body .create-modal .final-qr .wireguard-profiles .wg-profile-config .wg-profile-actions button{
+:root:root body .create-modal .final-qr .vpn-profiles .wg-profile-actions button{
   width:100%;min-height:calc(44 * var(--speedbox-ui-unit,1px));padding:calc(10 * var(--speedbox-ui-unit,1px)) calc(14 * var(--speedbox-ui-unit,1px));
   border:1px solid rgba(0,180,255,.35);border-radius:calc(10 * var(--speedbox-ui-unit,1px));
   background:linear-gradient(180deg,rgba(0,128,255,.43),rgba(0,100,210,.22));
@@ -97,27 +97,552 @@
   --sb-service-ink: #9edcff;
   --sb-service-fill: #329ce51a;
   --sb-service-border: #58b6ef66;
+  --sb-service-glow: rgba(0,132,255,.6);
   --sb-service-trigger: linear-gradient(180deg, #234154cc, #1b2d3dcc);
 }
 :is(.plan-service-badge.wireguard, [data-service="wireguard"]) {
   --sb-service-ink: #e5baff;
   --sb-service-fill: #ad4ce81a;
   --sb-service-border: #bb78ef66;
+  --sb-service-glow: rgba(170,83,237,.6);
   --sb-service-trigger: linear-gradient(180deg, #463153cc, #30223dcc);
 }
 :is(.plan-service-badge.anyconnect, [data-service="anyconnect"]) {
   --sb-service-ink: #ffdb92;
   --sb-service-fill: #e6a83f20;
   --sb-service-border: #e6a83f77;
+  --sb-service-glow: rgba(241,174,64,.6);
   --sb-service-trigger: linear-gradient(180deg, #55452bcc, #392b1bcc);
 }
-:root:root body :is(.plan-service-badge, .account-service-badge[data-service], .userbot-service-badge[data-service]) {
+:root:root body :is(.plan-service-badge, .userbot-service-badge[data-service]) {
   color: var(--sb-service-ink);
-}
-:root:root body :is(.plan-service-badge, .account-service-badge[data-service], .userbot-service-badge[data-service]) {
   background: var(--sb-service-fill);
   border-color: var(--sb-service-border);
 }
-:root:root body .account-service-badge[data-service] {
+
+:is(.plan-service-badge.openvpn, [data-service="openvpn"]) {
+  --sb-service-ink: #9ceade;
+  --sb-service-fill: #2dab9820;
+  --sb-service-border: #56bcac77;
+  --sb-service-glow: rgba(36,197,169,.6);
+  --sb-service-trigger: linear-gradient(180deg, #235348cc, #163d35cc);
+}
+/* Shared service palette for plan lists, account badges and tariff settings. */
+:is(.plan-service-badge.ikev2, .plan-service-badge.l2tp, [data-service="ikev2"], [data-service="l2tp"]) {
+  --sb-service-ink: #c6cbff;
+  --sb-service-fill: #6979f325;
+  --sb-service-border: #8c97f477;
+  --sb-service-glow: rgba(108,124,250,.72);
+  --sb-service-trigger: linear-gradient(180deg,#363b62,#242743);
+}
+:is(.plan-service-badge.outline, [data-service="outline"]) {
+  --sb-service-ink: #ffb6d5;
+  --sb-service-fill: #e65b9925;
+  --sb-service-border: #ed7cad77;
+  --sb-service-glow: rgba(244,95,155,.7);
+  --sb-service-trigger: linear-gradient(180deg,#5d2e46,#402339);
+}
+:is(.plan-service-badge.smartdns, [data-service="smartdns"]) {
+  --sb-service-ink: #c5ed9e;
+  --sb-service-fill: #79ae4925;
+  --sb-service-border: #9bc96b77;
+  --sb-service-glow: rgba(151,210,78,.7);
+  --sb-service-trigger: linear-gradient(180deg,#3e522b,#2c3923);
+}
+.speedbox-infrastructure-overlay .openvpn-modal .ovpn-destinations,
+.speedbox-infrastructure-overlay .openvpn-modal [data-ovpn-destinations]{display:grid;gap:12px;min-width:0}
+.speedbox-infrastructure-overlay .openvpn-modal .ovpn-destination{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;border:1px solid #94b2c142;border-radius:10px;padding:12px}
+.speedbox-infrastructure-overlay .openvpn-modal .ovpn-destination label{display:grid;gap:7px;min-width:0}
+.speedbox-infrastructure-overlay .openvpn-modal .ovpn-destination [data-ovpn-remove]{justify-self:end}
+.speedbox-infrastructure-overlay .openvpn-modal .ovpn-destination label > :is(select,.speedbox-native-select){width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+
+:root:root body .speedbox-infrastructure-overlay .openvpn-modal .ovpn-destination [data-ovpn-remove]{
+  box-sizing:border-box;height:calc(38 * var(--speedbox-ui-unit,1px));min-height:calc(38 * var(--speedbox-ui-unit,1px));
+  padding:calc(8 * var(--speedbox-ui-unit,1px)) calc(14 * var(--speedbox-ui-unit,1px));margin:0
+}
+
+/* Shared form spacing for the managed IPsec and Smart DNS editors. */
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: calc(14 * var(--speedbox-ui-unit, 1px));
+  min-width: 0;
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-protocols {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-protocols legend {
+  margin-block-end: calc(9 * var(--speedbox-ui-unit, 1px));
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-protocol-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(12 * var(--speedbox-ui-unit, 1px)) calc(18 * var(--speedbox-ui-unit, 1px));
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-toggle {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--speedbox-ui-unit, 1px));
+  min-height: calc(32 * var(--speedbox-ui-unit, 1px));
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-toggle input {
+  width: calc(17 * var(--speedbox-ui-unit, 1px));
+  height: calc(17 * var(--speedbox-ui-unit, 1px));
+  flex: none;
+  margin: 0;
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .managed-advanced[open] > .managed-fields {
+  margin-block-start: calc(12 * var(--speedbox-ui-unit, 1px));
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] :is(.tunnel-muted, h4) {
+  margin: 0;
+}
+.speedbox-infrastructure-overlay [data-sdns-edit] .field small {
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.speedbox-infrastructure .entity-toolbar .smartdns-engine-trigger {
+  flex: 0 0 auto;
+  margin: 0;
+  padding-inline: 1.25em;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .speedbox-infrastructure .entity-toolbar.smartdns-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    row-gap: calc(12 * var(--speedbox-ui-unit, 1px));
+  }
+  .speedbox-infrastructure .entity-toolbar.smartdns-toolbar > .button {width: 100%; padding-inline: .35em !important}
+  .speedbox-infrastructure .entity-toolbar.smartdns-toolbar > .search {grid-column: 1 / -1; margin: 0}
+}
+
+/* Smart DNS shares the dashboard cards, configuration forms and entity table. */
+.speedbox-infrastructure-overlay .modal-outer:has(.smartdns-engine-modal) {width: 100%; min-width: 0}
+:root:root body .speedbox-infrastructure-overlay .modal-outer .infrastructure-modal.smartdns-engine-modal {
+  --engine-unit: var(--speedbox-ui-unit, 1px);
+  --engine-gap: calc(12 * var(--engine-unit));
+  --engine-list-height: var(--speedbox-list-control-height, 38px);
+  box-sizing: border-box;
+  width: min(calc(600 * var(--engine-unit)), 94vw);
+  max-width: calc(600 * var(--engine-unit));
+  min-width: 0;
+  padding: calc(18 * var(--engine-unit));
+}
+.smartdns-engine-modal :is(.modal-body, [data-lab-panel], [data-bank-details], [data-bank-results], form, .field) {min-width: 0}
+.smartdns-engine-modal :is([data-lab-panel], .engine-tab-content, .engine-session, .engine-disclosure-body) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  min-width: 0;
+  gap: var(--engine-gap);
+}
+.smartdns-engine-modal [data-lab-panel] {direction: rtl; text-align: start}
+.smartdns-engine-modal [data-lab-panel] [hidden],
+.smartdns-engine-modal :is([data-lab-status], [data-bank-details]):empty {display: none !important}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.smartdns-engine-modal [data-lab-panel] > .configuration-tabs {
+  justify-self: center;
+  width: max-content;
+  max-width: 100%;
+  margin: 0;
+}
+.smartdns-engine-modal .configuration-tabs .seg-btn {
+  white-space: nowrap;
+  min-width: 0;
+  padding: calc(9 * var(--engine-unit)) calc(16 * var(--engine-unit));
+}
+.smartdns-engine-modal .engine-tab-content > .engine-service {width: min(100%, 18rem); justify-self: start}
+.smartdns-engine-modal .engine-status-list.panel-card {
+  width: 100%;
+}
+.smartdns-engine-modal .engine-dns-path {
+  margin-block-end: calc(14 * var(--engine-unit));
+  padding: calc(10 * var(--engine-unit)) calc(12 * var(--engine-unit));
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: calc(12 * var(--engine-unit));
+  background: rgba(0,0,0,.26);
+}
+.smartdns-engine-modal .engine-path-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--engine-unit));
+  padding-block-end: calc(10 * var(--engine-unit));
+  border-block-end: 1px solid rgba(255,255,255,.12);
+}
+.smartdns-engine-modal .engine-path-header h3 {
+  margin: 0;
+  font-size: calc(16 * var(--engine-unit));
+  line-height: 1.5;
+}
+.smartdns-engine-modal .engine-path-steps {margin: calc(4 * var(--engine-unit)) 0 0}
+.smartdns-engine-modal .engine-path-step {
+  --engine-path-dot: calc(11 * var(--engine-unit));
+  --engine-path-inset: calc(10 * var(--engine-unit));
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(calc(48 * var(--engine-unit)), auto);
+  align-items: center;
+  gap: calc(8 * var(--engine-unit));
+  min-height: calc(42 * var(--engine-unit));
+  padding-inline-start: calc(35 * var(--engine-unit));
+  font-size: calc(12.5 * var(--engine-unit));
+  line-height: 1.55;
+}
+.smartdns-engine-modal .engine-path-step dt {overflow-wrap: anywhere}
+.smartdns-engine-modal .engine-path-step dd {max-width: calc(118 * var(--engine-unit)); margin: 0; text-align: end}
+.smartdns-engine-modal .engine-path-step .engine-status-value {font-size: inherit}
+.smartdns-engine-modal .engine-path-step::before,
+.smartdns-engine-modal .engine-path-step::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.smartdns-engine-modal .engine-path-step::before {
+  z-index: 1;
+  inset-block-start: 50%;
+  inset-inline-start: calc(var(--engine-path-inset) - var(--engine-path-dot) / 2);
+  width: var(--engine-path-dot);
+  height: var(--engine-path-dot);
+  box-sizing: border-box;
+  translate: 0 -50%;
+  border: 1px solid #b4c1ca;
+  border-radius: 50%;
+  background: #717e87;
+}
+.smartdns-engine-modal .engine-path-step:first-child::before,
+.smartdns-engine-modal .engine-path-step[data-state="selected"]::before {
+  border-color: #bcecff;
+  background: #1c8bcc;
+}
+.smartdns-engine-modal .engine-path-step:not(:last-child)::after {
+  inset-block: 50% -50%;
+  inset-inline-start: var(--engine-path-inset);
+  border-inline-start: 1px solid #8e9da8;
+}
+.smartdns-engine-modal .engine-path-step:nth-child(2)::after {border-inline-start-style: dashed}
+.smartdns-engine-modal .engine-path-step:last-child::before {
+  --engine-path-dot: calc(8 * var(--engine-unit));
+  inset-inline-start: calc(27 * var(--engine-unit) - var(--engine-path-dot) / 2);
+  background: transparent;
+}
+.smartdns-engine-modal .engine-path-step:last-child::after {
+  inset-block-start: 50%;
+  inset-inline-start: var(--engine-path-inset);
+  width: calc(17 * var(--engine-unit));
+  border-block-start: 1px dashed #8e9da8;
+}
+.smartdns-engine-modal .engine-path-step[data-state="ready"]::before {
+  border-color: #a7e1c6;
+  background: #297756;
+}
+.smartdns-engine-modal .engine-path-step[data-state="failed"]::before {
+  border-color: #f2c875;
+  background: #956634;
+}
+.smartdns-engine-modal .engine-path-step[data-state="disabled"]::before {
+  border-color: #a4a9ad;
+  background: #717e87;
+}
+.smartdns-engine-modal .engine-status-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content calc(11 * var(--engine-unit));
+  align-items: center;
+  gap: calc(8 * var(--engine-unit));
+  width: 100%;
+  min-width: 0;
+  min-height: calc(42 * var(--engine-unit));
+  padding: calc(9 * var(--engine-unit)) 0;
+  border-block-start: 1px solid rgba(255,255,255,.14);
+  text-align: start;
+}
+.smartdns-engine-modal .engine-status-label {
+  display: flex;
+  align-items: center;
+  gap: calc(7 * var(--engine-unit));
+  min-width: 0;
+  font-size: calc(12.5 * var(--engine-unit));
+  font-weight: 400;
+  line-height: 1.55;
+}
+.smartdns-engine-modal .engine-status-label > i {
+  flex: 0 0 1em;
+  color: var(--muted);
+  text-align: center;
+}
+.smartdns-engine-modal .engine-status-value {
+  min-width: 0;
+  font-size: calc(14 * var(--engine-unit));
+  font-weight: 750;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.smartdns-engine-modal .engine-health-detail {
+  margin: calc(5 * var(--engine-unit)) 0 0;
+  color: var(--muted);
+  font-size: calc(11 * var(--engine-unit));
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.smartdns-engine-modal .engine-health-detail--sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.smartdns-engine-modal .engine-health-badge {
+  padding: calc(2 * var(--engine-unit)) calc(8 * var(--engine-unit));
+  border: 1px solid currentColor;
+  border-radius: calc(8 * var(--engine-unit));
+  color: #c2cbd5;
+  background: rgba(255,255,255,.05);
+  white-space: nowrap;
+  font-size: calc(10 * var(--engine-unit));
+  font-weight: 750;
+}
+.smartdns-engine-modal .engine-health-badge[data-tone="healthy"] {
+  color: #a7e1c6;
+  border-color: rgba(167,225,198,.46);
+  background: rgba(117,180,147,.15);
+}
+.smartdns-engine-modal .engine-health-badge[data-tone="warning"] {
+  color: #f2c875;
+  border-color: rgba(242,200,117,.46);
+  background: rgba(206,149,53,.18);
+}
+.smartdns-engine-modal .engine-bank-link {
+  margin: 0;
+  border: 0;
+  border-block-start: 1px solid rgba(255,255,255,.14);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.smartdns-engine-modal .engine-bank-link:hover {background: rgba(83,159,231,.08)}
+.smartdns-engine-modal .engine-bank-link:focus-visible {
+  outline: 2px solid #75cfff;
+  outline-offset: -2px;
+}
+.smartdns-engine-modal .engine-bank-link .engine-status-value {color: #75cfff}
+.smartdns-engine-modal .engine-bank-link > i {justify-self: end}
+.smartdns-engine-modal .engine-traffic-controls {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--engine-unit));
+  min-width: 0;
+}
+.smartdns-engine-modal .engine-traffic-picker {
+  flex: 0 0 calc(74 * var(--engine-unit));
+  width: calc(74 * var(--engine-unit));
+}
+.smartdns-engine-modal .engine-traffic .engine-status-value {font-size: calc(12.5 * var(--engine-unit))}
+:root:root body .speedbox-infrastructure-overlay .smartdns-engine-modal .engine-traffic-picker .invoice-custom-select__trigger {
+  height: calc(22 * var(--engine-unit));
+  min-height: 0;
+  padding-inline: .35em;
+  font-size: calc(10 * var(--engine-unit)) !important;
+  gap: .3em;
+  color: inherit;
+  background: rgba(255,255,255,.06);
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: calc(6 * var(--engine-unit));
   box-shadow: none;
 }
+.smartdns-engine-modal .engine-traffic-picker .invoice-custom-select__trigger:hover,
+.smartdns-engine-modal .engine-traffic-picker .is-open .invoice-custom-select__trigger {
+  background: rgba(255,255,255,.12);
+}
+.smartdns-engine-modal .engine-traffic-picker .invoice-custom-select__trigger > i {
+  font-size: calc(7 * var(--engine-unit));
+}
+@media (max-width: 374px) {
+  .smartdns-engine-modal .engine-traffic .engine-status-label {font-size: calc(11 * var(--engine-unit))}
+  .smartdns-engine-modal .engine-traffic .engine-status-label > i {display: none}
+}
+@media (max-width: 767px) {
+  .smartdns-engine-modal .engine-traffic-picker select.infrastructure-native-select {height: 100% !important}
+}
+:root:root body .speedbox-infrastructure-overlay .infrastructure-modal.smartdns-engine-modal .engine-inventory-view {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--engine-list-height);
+  margin: 0;
+  justify-self: center;
+  align-items: stretch;
+}
+.smartdns-engine-modal .engine-inventory-view .seg-btn {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  align-self: stretch;
+  font-size: calc(11 * var(--engine-unit));
+  padding: 0 .2em;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+.smartdns-engine-modal .engine-inventory-view .seg-btn:last-child {flex-grow: 1.25}
+.smartdns-engine-modal .engine-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(90 * var(--engine-unit));
+}
+.smartdns-engine-modal .engine-bank-search,
+.smartdns-engine-modal .engine-bank-search .search-field {width: 100%; min-width: 0; max-width: 100%}
+:root:root body .smartdns-engine-modal .engine-bank-search {display: block; width: 100% !important; max-width: 100%; margin: 0 !important; padding: 0}
+.smartdns-engine-modal .engine-bank-search .search-field {margin: 0; padding: 0}
+:root:root body .smartdns-engine-modal .engine-bank-search .search-field .form-control {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: var(--engine-list-height);
+  min-height: var(--engine-list-height);
+  margin: 0 !important;
+  padding: 0 1em !important;
+  text-align: center;
+  font: inherit;
+  font-weight: 700;
+  color: #d0d0d0;
+  background: radial-gradient(120% 120% at 50% -10%, rgba(0,160,255,.14), transparent 60%),
+    linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.04));
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: calc(10 * var(--engine-unit));
+  box-shadow: 0 3px 10px rgba(59,130,246,.25);
+  backdrop-filter: blur(8px);
+}
+.smartdns-engine-modal .engine-bank-search .search-field .form-control::placeholder {color: #b1afaf; font-weight: 700}
+.smartdns-engine-modal .engine-bank-search .search-field .form-control:focus {
+  outline: none;
+  color: #d6d6d6;
+  background-color: rgba(140,158,163,.5) !important;
+}
+:root:root body .smartdns-engine-modal .engine-inventory-table :is(.table-wrap, .wg-table) {width: 100%; min-width: 0}
+.smartdns-engine-modal .engine-inventory-table :is(td, th, bdi) {white-space: normal; overflow-wrap: anywhere}
+:root:root body .smartdns-engine-modal .engine-inventory-table [data-domain-actions] {
+  margin: 0;
+  justify-content: center;
+  row-gap: var(--engine-gap);
+}
+.smartdns-engine-modal .engine-inventory-table .wg-table [data-check-domain] {white-space: nowrap}
+.smartdns-engine-modal .engine-domain-result,
+.smartdns-engine-modal .engine-domain-controls,
+.smartdns-engine-modal .engine-domain-error {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.smartdns-engine-modal .engine-domain-result {
+  direction: rtl;
+  padding: calc(8 * var(--engine-unit)) calc(10 * var(--engine-unit));
+  background: rgba(0,0,0,.379);
+  border: 1px dashed rgba(255,255,255,.12);
+  border-radius: calc(9 * var(--engine-unit));
+}
+.smartdns-engine-modal .engine-domain-result .engine-session-info {gap: calc(6 * var(--engine-unit))}
+.smartdns-engine-modal .engine-domain-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: calc(8 * var(--engine-unit));
+}
+:root:root body .smartdns-engine-modal .engine-domain-controls .button {
+  flex: 1 1 auto;
+  margin: 0;
+  border-radius: calc(10 * var(--engine-unit));
+  white-space: normal;
+}
+.smartdns-engine-modal .engine-domain-error {color: #f2abab}
+
+.smartdns-engine-modal .engine-inventory-table[aria-busy=true] > :is(.table-wrap,.entity-card-list) {opacity: .65; pointer-events: none}
+.smartdns-engine-modal .engine-pagination {display: grid; justify-items: center; gap: .6em; margin-top: 1.2em}
+.smartdns-engine-modal :is(.engine-page-buttons, .engine-page-size) {display: flex; align-items: center; gap: .5em}
+.smartdns-engine-modal .engine-page-buttons small {color: var(--muted)}
+.smartdns-engine-modal .engine-page-buttons .button {width: 2.2em; min-width: 0; height: 2em; padding: 0; margin: 0}
+.smartdns-engine-modal .engine-page-size .invoice-custom-select {width: 5em}
+.smartdns-engine-modal .engine-page-size .invoice-custom-select__trigger {height: 2.2em}
+.smartdns-engine-modal [data-bank-details]:not(:empty) {display: grid; gap: var(--engine-gap)}
+.smartdns-engine-modal .engine-session {width: 100%; overflow: visible}
+.smartdns-engine-modal .engine-session-heading {
+  padding: 0 0 var(--engine-gap);
+  border-bottom: 1px dashed rgba(255,255,255,.15);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.smartdns-engine-modal .engine-session-heading h3 {
+  font-size: calc(14 * var(--engine-unit));
+  line-height: 1.7;
+  margin: 0;
+}
+.smartdns-engine-modal .engine-session-heading bdi {
+  display: block;
+  margin-top: calc(4 * var(--engine-unit));
+  color: var(--muted);
+}
+.smartdns-engine-modal .engine-session .engine-session-meta {
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  margin: 0;
+}
+.smartdns-engine-modal .engine-session-meta .entity-card-field {justify-content: flex-start}
+.smartdns-engine-modal .engine-session-meta dd {margin: 0}
+.smartdns-engine-modal .engine-session-info {display: grid; gap: .45em; margin: 0}
+.smartdns-engine-modal .engine-session-info > div {display: flex; gap: .5em; justify-content: space-between; min-width: 0}
+.smartdns-engine-modal .engine-session-info :is(dt, dd) {overflow-wrap: anywhere; margin: 0}
+.smartdns-engine-modal .engine-session-info dt {color: var(--muted)}
+.smartdns-engine-modal .engine-session-info dd {text-align: left}
+.smartdns-engine-modal :is(.engine-session-message, .engine-instruction p) {
+  margin: 0;
+  line-height: 1.8;
+}
+.smartdns-engine-modal .engine-instruction {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8 * var(--engine-unit));
+  padding: calc(10 * var(--engine-unit));
+  background: rgba(255,255,255,.05);
+  border-radius: calc(10 * var(--engine-unit));
+}
+.smartdns-engine-modal .engine-instruction i {color: var(--muted)}
+.smartdns-engine-modal [data-lab-status]:not(:empty) {color: #f2abab; line-height: 1.8; overflow-wrap: anywhere}
+.smartdns-engine-modal .engine-session .form-grid {grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--engine-gap)}
+.smartdns-engine-modal [data-form="domain"] .field:has(textarea) {grid-column: 1 / -1}
+.smartdns-engine-modal :is(.engine-service, .engine-session) .field > :is(span, label) {
+  font-size: calc(12 * var(--engine-unit));
+  font-weight: 700;
+  line-height: 1.55;
+  padding: 0;
+}
+.smartdns-engine-modal :is(.engine-service, .engine-session) .field > :is(span, label) {text-align: right}
+.smartdns-engine-modal .invoice-custom-select {position: relative}
+.smartdns-engine-modal :is(.engine-service, .engine-session) .field :is(input, select:not(.infrastructure-native-select), .invoice-custom-select__trigger) {
+  height: calc(38 * var(--engine-unit));
+}
+@media (min-width: 768px) {
+  .smartdns-engine-modal select.infrastructure-native-select[aria-hidden=true] {inset-inline-start: 0; top: 0; width: 1px; height: 1px}
+}
+.smartdns-engine-modal .engine-session form {display: grid; gap: var(--engine-gap)}
+:root:root body .speedbox-infrastructure-overlay .smartdns-engine-modal .engine-session .form-actions {
+  margin: 0;
+  gap: var(--engine-gap);
+}
+.smartdns-engine-modal .engine-session .form-actions > .button {margin: 0}
+.smartdns-engine-modal .engine-session .wg-advanced {margin: 0; padding: .5em 0 0}
+.smartdns-engine-modal .engine-disclosure-body {margin-top: var(--engine-gap)}
+.smartdns-engine-modal :is(.engine-traffic-picker, .engine-page-size) .invoice-custom-select__menu {z-index: 110}
+.smartdns-engine-modal button[aria-busy=true] {cursor: progress; opacity: .65}
+@media (max-width: 600px) {
+  :root:root body .speedbox-infrastructure-overlay .modal-outer .infrastructure-modal.smartdns-engine-modal {width: 100%; padding: var(--engine-gap)}
+  .smartdns-engine-modal .engine-session .form-grid {grid-template-columns: minmax(0,1fr)}
+  .smartdns-engine-modal .engine-session .form-actions > .button {flex: 1 1 auto}
+}
+.speedbox-infrastructure [data-wg-row] .badge.wg-capacity-warning{color:#f2bd85;background:rgba(202,145,70,.1);border-color:rgba(222,157,89,.25)}

@@ -579,6 +579,7 @@ class PanelWalletCardTopupApprovalService
                 }
             );
 
+            \App\Services\Growth\PartnerCampaigns::afterPayment((int) $transactionId);
             return [
                 'ok' => true,
                 'code' => 'OK',

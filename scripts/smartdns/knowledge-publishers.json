@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "records": [
+    {"domain":"clashofclans.com","publisher":"supercell","game":"clash-of-clans","category":"game","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"clashroyale.com","publisher":"supercell","game":"clash-royale","category":"game","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"brawlstars.com","publisher":"supercell","game":"brawl-stars","category":"game","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"boombeach.com","publisher":"supercell","game":"boom-beach","category":"game","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"haydaygame.com","publisher":"supercell","game":"hay-day","category":"game","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"mo.co","publisher":"supercell","game":"mo-co","category":"game","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"supercell.com","publisher":"supercell","game":null,"category":"publisher","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"supercellgames.com","publisher":"supercell","game":null,"category":"publisher","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"supercellid.com","publisher":"supercell","game":null,"category":"publisher","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"id.supercell.com","publisher":"supercell","game":null,"category":"authentication","source":"https://supercell.com/en/our-domains/"},
+    {"domain":"accounts.supercell.com","publisher":"supercell","game":null,"category":"authentication","source":"https://supercell.com/en/our-domains/"}
+  ]
+}

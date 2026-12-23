@@ -8,8 +8,32 @@ use Illuminate\Support\Facades\DB;
 
 class SubscriptionTrafficReset
 {
+    public function generationAfterReset(object $user): array
+    {
+        if (!isset($user->subscription_generation)) return [];
+        $old = (int) $user->subscription_generation;
+        if (SubscriptionServiceType::of($user) !== 'v2ray') {
+            return $old ? ['subscription_generation' => $old + 1] : [];
+        }
+        // Always isolate delayed, versioned packets, even on a mixed fleet.
+        // Keep the unversioned fallback scoped to this reset, never a plan switch.
+        $update = ['subscription_generation' => $old + 1];
+        if (!property_exists($user, 'v2ray_reset_generation')) return $update;
+        $update['v2ray_reset_generation'] = $old + 1;
+        $update['v2ray_legacy_generation'] = null;
+        if (!$old || (int) ($user->v2ray_legacy_generation ?? 0) === $old) {
+            try {
+                app(SubscriptionReservationService::class)->ensureGenerationSupport($user);
+            } catch (\DomainException) {
+                $update['v2ray_legacy_generation'] = $old + 1;
+            }
+        }
+        return $update;
+    }
+
     public function next(object $user, ?object $plan = null, ?int $after = null): ?int
     {
+        if (SubscriptionServiceType::of($user) === 'smartdns') return null;
         if (($user->account_group_type ?? '') === 'volume' || !($user->expired_at ?? 0) || !($user->plan_id ?? null)) return null;
         $plan ??= DB::table('v2_plan')->where('id', $user->plan_id)->first();
         if (!$plan) return null;
@@ -75,7 +99,7 @@ class SubscriptionTrafficReset
                         $update = ['next_reset_at' => $next];
                         if ($user->next_reset_at !== null && (int) $user->next_reset_at <= time()) {
                             $update += ['u' => 0, 'd' => 0, 'last_reset_at' => time(), 'reset_count' => (int) $user->reset_count + 1, 'traffic_warning_version' => (int) ($user->traffic_warning_version ?? 0) + 1, 'updated_at' => time()];
-                            if ((int) ($user->subscription_generation ?? 0) > 0) $update['subscription_generation'] = (int) ($user->subscription_generation ?? 0) + 1;
+                            $update += $this->generationAfterReset($user);
                         }
                         DB::table('v2_user')->where('id', $user->id)->update($update);
                         if (array_key_exists('u', $update)) {

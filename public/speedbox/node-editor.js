@@ -391,6 +391,9 @@ window.SpeedboxNodeEditor = (() => {
         if(active==='outbounds')html=area('custom_outbounds','خروجی‌های سفارشی',working.custom_outbounds,'json')+(draft.warp_enabled?'<p class="node-warp-note">خروجی خودکار WARP جداگانه اعمال می‌شود؛ نیازی به وارد کردن آن در این کادر نیست.</p>':'');
         if(active==='routing')html=area('custom_routes','مسیرهای سفارشی',working.custom_routes,'json')+(draft.warp_enabled?'<p class="node-warp-note">مسیرهای خودکار WARP پس از قواعد دستی اعمال می‌شوند؛ نیازی به وارد کردن آن‌ها در این کادر نیست.</p>':'');
         target.innerHTML=html;
+        if(active==='certificate' && cert.cert_mode==='content') {
+          window.SpeedboxCopy.certificate(target, 'node', node?.id, cert.has_saved_key, toast);
+        }
         if(active==='certificate'&&cert.cert_mode==='dns')window.SpeedboxCertificateDns.bind(target,cert,{context:'node',onChange:draw});
         bind(target,working,input=>{delete errors[input.dataset.path];if(input.tagName==='SELECT'||input.type==='checkbox')draw();});
         target.querySelectorAll('[data-format=json]').forEach(input=>input.addEventListener('input',()=>{try{const data=JSON.parse(input.value);if(!data||typeof data!=='object'||(input.dataset.path.startsWith('custom_')&&!Array.isArray(data))||(input.dataset.path==='cert_config.dns_env'&&Array.isArray(data)))throw Error();delete errors[input.dataset.path];input.setCustomValidity('');}catch(_){errors[input.dataset.path]=true;input.setCustomValidity('ساختار JSON معتبر نیست.');}}));

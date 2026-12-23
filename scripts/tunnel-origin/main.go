@@ -38,19 +38,20 @@ type Route struct {
 	Target int    `json:"target"`
 }
 type Config struct {
-	TCPSecurity string   `json:"tcp_security,omitempty"`
-	ReadyFile   string   `json:"ready_file,omitempty"`
-	Role        string   `json:"role"`
-	Secret      string   `json:"secret"`
-	Backend     string   `json:"backend"`
-	Listen      string   `json:"listen"`
-	Routes      []Route  `json:"routes"`
-	Targets     []int    `json:"targets"`
-	TCP         bool     `json:"tcp"`
-	UDP         bool     `json:"udp"`
-	Allowed     []string `json:"allowed"`
-	Mark        int      `json:"mark"`
-	Broker      string   `json:"broker,omitempty"`
+	TCPSecurity string       `json:"tcp_security,omitempty"`
+	ReadyFile   string       `json:"ready_file,omitempty"`
+	Role        string       `json:"role"`
+	Secret      string       `json:"secret"`
+	Backend     string       `json:"backend"`
+	Listen      string       `json:"listen"`
+	Routes      []Route      `json:"routes"`
+	Targets     []int        `json:"targets"`
+	TCP         bool         `json:"tcp"`
+	UDP         bool         `json:"udp"`
+	Allowed     []string     `json:"allowed"`
+	Mark        int          `json:"mark"`
+	Broker      string       `json:"broker,omitempty"`
+	Proxy       *ProxyConfig `json:"proxy,omitempty"`
 }
 type server struct {
 	brokerDial func() (net.Conn, error)
@@ -65,11 +66,12 @@ type server struct {
 	flows      map[[16]byte]*udpFlow
 	seen       map[[16]byte]time.Time
 	conns      map[net.Conn]bool
+	proxyPorts map[int]int
 }
 
 func newServer(c Config) (*server, error) {
 	key, err := hex.DecodeString(c.Secret)
-	if err != nil || len(key) != 32 || (c.Role != "ingress" && c.Role != "egress" && c.Role != "health") || (!c.TCP && !c.UDP) {
+	if err != nil || len(key) != 32 || (c.Role != "ingress" && c.Role != "egress" && c.Role != "health" && c.Role != "proxy") || (!c.TCP && !c.UDP) {
 		return nil, errors.New("invalid origin configuration")
 	}
 	s := &server{cfg: c, key: key, targets: map[int]bool{}, flows: map[[16]byte]*udpFlow{}, seen: map[[16]byte]time.Time{}, conns: map[net.Conn]bool{}}
@@ -85,6 +87,11 @@ func newServer(c Config) (*server, error) {
 		s.cfg.Broker = brokerPath
 	}
 	s.brokerDial = func() (net.Conn, error) { return net.DialTimeout("unix", s.cfg.Broker, 2*time.Second) }
+	if c.Role == "proxy" {
+		if e := s.configureProxy(); e != nil {
+			return nil, e
+		}
+	}
 	for _, p := range c.Targets {
 		if p < 1 || p > 65535 {
 			return nil, errors.New("invalid target")
@@ -279,7 +286,9 @@ func (s *server) tcp(ctx context.Context, listen string, target int, bound chan<
 		tune(c)
 		go func() {
 			defer s.forget(c)
-			if s.cfg.Role == "ingress" {
+			if s.cfg.Role == "proxy" {
+				s.relayProxy(ctx, c)
+			} else if s.cfg.Role == "ingress" {
 				src, e := s.original(c.RemoteAddr())
 				if e != nil || !s.admits(src.Addr()) {
 					return
@@ -381,12 +390,12 @@ func (c *guarded) CloseWrite() error {
 	}
 	return nil
 }
-func guard(c, identity net.Conn) net.Conn {
+func guard(c, identity net.Conn) *guarded {
 	g := &guarded{Conn: c, identity: identity}
 	go func() { var b [1]byte; identity.Read(b[:]); g.Close() }()
 	return g
 }
-func (s *server) backendTCP(ctx context.Context, target int, ip string) (net.Conn, error) {
+func (s *server) backendTCP(ctx context.Context, target int, ip string) (*guarded, error) {
 	var last error
 	for i := 0; i < 8; i++ {
 		var identity net.Conn
@@ -457,7 +466,9 @@ func (s *server) run(ctx context.Context) error {
 			f.close()
 		}
 	}()
-	go s.reap(ctx)
+	if s.cfg.UDP {
+		go s.reap(ctx)
+	}
 	n := 1
 	if s.cfg.Role == "ingress" {
 		n = len(s.cfg.Routes)

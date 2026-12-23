@@ -3,7 +3,7 @@
   const statuses = {
     stopping: 'در حال غیرفعال‌سازی', deleting: 'در حال حذف',
   };
-  const headers = ['نام', 'سرور خروجی', 'مسیر اتصال', 'ورودی', 'اکانت‌ها', 'کاربران آنلاین', 'وضعیت', 'عملیات'];
+  const headers = ['نام', 'سرور خروجی', 'آدرس اتصال', 'اکانت‌ها', 'کاربران آنلاین', 'وضعیت', 'عملیات'];
   const count = value => Number(value || 0).toLocaleString('fa-IR');
 
   window.SpeedboxAnyConnect = {
@@ -16,6 +16,8 @@
       let resultTimer;
       let rows = [];
       let servers = [];
+
+      const resultsView = window.SpeedboxVpnManagement.listState(content, 'ac', headers, 'anyconnect', ui.entityLayout, render);
 
       function schedule() {
         clearTimeout(timer);
@@ -33,17 +35,18 @@
         try {
           if (!content.querySelector('#acSearch')) content.innerHTML = toolbar('AnyConnect', 'ac');
           content.querySelector('[data-ac-new]').onclick = () => openForm();
-          content.querySelector('#acSearch').oninput = render;
+          resultsView.begin();
           const results = await Promise.all([
             ui.api('/anyconnect', { background }),
-            background ? null : ui.api('/servers'),
+            background && !resultsView.needsHosts() ? null : ui.api('/servers'),
           ]);
           if (disposed) return;
           rows = results[0].data ?? [];
           if (results[1]) servers = results[1].data ?? [];
+          resultsView.ready();
           if (!editing) render();
         } catch (error) {
-          if (!disposed && !background && error.name !== 'AbortError') throw error;
+          if (!disposed && error.name !== 'AbortError') resultsView.fail();
         } finally {
           fetching = false;
           schedule();
@@ -72,15 +75,15 @@
         if (disposed || !target) return;
         const now = Date.now();
         const query = content.querySelector('#acSearch').value.trim().toLowerCase();
-        const entries = rows.filter(row => [row.name, row.endpoint_host, row.endpoint_port, serverName(row.managed_server_id), serverName(row.ingress_server_id)]
+        const entries = rows.filter(row => [row.name, row.endpoint_host, row.endpoint_port, serverName(row.managed_server_id)]
           .join(' ').toLowerCase().includes(query));
         const markup = table(headers, entries.map(row => {
           return `<tr data-ac-row="${esc(row.id)}">
             <td><bdi dir="auto"><b>${esc(row.name)}</b></bdi></td>
-            <td><bdi dir="auto">${esc(serverName(row.managed_server_id))}</bdi></td>
-            <td>${row.ingress_server_id ? `تونل<small dir="auto">${esc(serverName(row.ingress_server_id))}</small>` : 'مستقیم'}</td>
+            <td><bdi dir="auto">${esc(serverName(row.managed_server_id))}</bdi>
+              ${row.capacity ? `<small title="اتصال هم‌زمان"><bdi dir="ltr">${row.connections == null ? '—' : count(row.connections)} / ${count(row.capacity)}</bdi></small>` : ''}</td>
             <td><bdi dir="ltr">${esc(row.endpoint_host)}:${esc(row.endpoint_port)}</bdi></td>
-            <td>${count(row.accounts_count)}</td><td>${count(row.status === 'ready' ? row.online_sessions : 0)}</td>
+            <td>${count(row.accounts_count)}</td><td>${row.capacity && row.connections == null ? '—' : count(row.status === 'ready' ? (row.users_online ?? row.online_sessions) : 0)}</td>
             <td>${status(row, ui.operationStatus, now)}</td><td>${controls(row)}</td>
           </tr>`;
         }).join(''), query);
@@ -148,26 +151,14 @@
           `<div class="field"><label for="ac-${name}">${label}</label>
            <input class="form-input" id="ac-${name}" name="${name}" value="${esc(value)}" type="${type}" ${attrs}></div>`;
         const locked = row ? 'disabled' : '';
-        let suffix = 1;
-        const names = new Set(rows.map(item => item.name));
-        while (names.has('AnyConnect ' + suffix)) suffix++;
         ui.openModal(row ? 'ویرایش \u2066AnyConnect\u2069' : 'ساخت \u2066AnyConnect\u2069', `<form data-ac-form>
           <div class="form-grid">
-          ${field('name', 'نام', row?.name ?? 'AnyConnect ' + suffix, 'text', 'required maxlength="100" dir="auto"')}
+          ${field('name', 'نام کشور', row?.name ?? '', 'text', 'required maxlength="100" dir="auto"')}
+          <div class="field"><label for="ac-server">سرور خروجی</label><select class="form-input" id="ac-server" name="managed_server_id" required>
+            <option value="">انتخاب</option>${options(row?.managed_server_id)}</select></div>
           <div class="wg-field-row">
-            <div class="field"><label for="ac-server">سرور خروجی</label><select class="form-input" id="ac-server" name="managed_server_id" required ${locked}>
-              <option value="">انتخاب</option>${options(row?.managed_server_id)}</select></div>
-            <div class="field"><label for="ac-mode">مسیر اتصال</label><select class="form-input" id="ac-mode" name="mode" ${locked}>
-              <option value="direct">مستقیم</option><option value="tunnel" ${row?.ingress_server_id ? 'selected' : ''}>تونل</option></select></div>
-          </div>
-          <div class="wg-field-row" data-ac-tunnel>
-            <div class="field"><label for="ac-ingress">سرور ورودی ایران</label><select class="form-input" id="ac-ingress" name="ingress_server_id" ${locked}>
-              <option value="">انتخاب</option>${options(row?.ingress_server_id)}</select></div>
-            ${field('link_port', 'پورت ارتباط دو سرور', row?.link_port, 'number', 'min="1024" max="65535" placeholder="خودکار" ' + locked)}
-          </div>
-          <div class="wg-field-row">
-            ${field('endpoint_host', 'دامنه ورودی', row?.endpoint_host, 'text', 'required dir="ltr" ' + locked)}
-            ${field('endpoint_port', 'پورت ورودی', row?.endpoint_port ?? 443, 'number', 'required min="1" max="65535" ' + locked)}
+            ${field('endpoint_host', 'دامنهٔ اتصال', row?.endpoint_host, 'text', 'required dir="ltr" ' + locked)}
+            ${field('endpoint_port', 'پورت اتصال', row?.endpoint_port ?? 443, 'number', 'required min="1" max="65535" ' + locked)}
           </div>
           <details class="wg-advanced" data-ac-cert ${row ? '' : 'open'}><summary>گواهی TLS</summary>
             <div class="ac-certificate-form">
@@ -184,17 +175,14 @@
           </details>
           <details class="wg-advanced" data-ac-advanced><summary>تنظیمات پیشرفته</summary>
             <div class="wg-field-row">
-              ${field('listen_port', 'پورت خروجی (<bdi dir="ltr">TCP / UDP</bdi>)', row?.listen_port ?? 443, 'number', 'required min="1" max="65535" ' + locked)}
               ${field('network', 'شبکه داخلی IPv4', row?.network, 'text', 'dir="ltr" placeholder="خودکار" ' + locked)}
-              <div data-ac-tunnel-network>${field('link_network', 'شبکه ارتباط دو سرور', row?.link_network, 'text', 'placeholder="خودکار" disabled')}</div>
-              ${field('mtu', 'MTU', row?.mtu ?? 1300, 'number', 'required min="1280" max="1500"')}
               ${field('dns', 'DNS', (row?.dns ?? ['1.1.1.1', '8.8.8.8']).join(', '), 'text', 'required dir="ltr"')}
+              ${field('mtu', 'MTU', row?.mtu ?? 1300, 'number', 'required min="1280" max="1500"')}
             </div>
           </details>
           </div><div class="form-actions"><button type="submit" class="button primary">${row ? 'ذخیره تغییرات' : 'ساخت'}</button></div></form>`, { kind: 'anyconnect', onClose });
         const form = ui.modalBody().querySelector('[data-ac-form]');
-        const { mode, ingress_server_id: ingress, link_port: linkPort, cert_mode: certMode,
-          listen_port: listen, endpoint_port: endpoint } = form.elements;
+        const certMode = form.elements.cert_mode;
         const savedCertificate = row?.certificate;
         certMode.value = savedCertificate?.mode ?? (row ? 'existing' : 'dns');
         const dnsEditor = window.SpeedboxCertificateDns;
@@ -224,8 +212,9 @@
             const saved = savedCertificate?.mode === 'content';
             const area = (name, label) => `<div class="field"><label for="ac-${name}">${label}</label>
               <textarea class="form-input" id="ac-${name}" name="${name}" dir="ltr" spellcheck="false" rows="4"
-                ${saved ? 'placeholder="ذخیره شده است"' : 'required'}></textarea></div>`;
+                ${saved ? '' : 'required'}></textarea></div>`;
             certSettings.innerHTML = area('cert_content', 'محتوای گواهی') + area('key_content', 'کلید خصوصی');
+            window.SpeedboxCopy.certificate(certSettings, 'anyconnect', row?.id, saved, ui.toast);
           } else {
             certSettings.innerHTML = '<p class="plan-form-hint" dir="rtl">گواهی موجود برای دامنهٔ ورودی از روی سرور خروجی خوانده و هنگام نصب بررسی می‌شود.</p>';
           }
@@ -233,18 +222,6 @@
         };
         certMode.onchange = drawCertificate;
         drawCertificate();
-        const adjust = () => {
-          const tunneled = mode.value === 'tunnel';
-          form.querySelector('[data-ac-tunnel]').hidden = !tunneled;
-          form.querySelector('[data-ac-tunnel-network]').hidden = !tunneled;
-          ingress.disabled = linkPort.disabled = !!row || !tunneled;
-          ingress.required = !row && tunneled;
-          if (!row && !tunneled) listen.value = endpoint.value;
-        };
-        mode.onchange = adjust;
-        endpoint.oninput = () => { if (mode.value === 'direct') listen.value = endpoint.value; };
-        listen.oninput = () => { if (mode.value === 'direct') endpoint.value = listen.value; };
-        adjust();
         form.addEventListener('invalid', event => {
           const advanced = event.target.closest('details');
           if (advanced) advanced.open = true;
@@ -252,6 +229,9 @@
         form.onsubmit = async event => {
           event.preventDefault();
           const body = Object.fromEntries(new FormData(form));
+          body.ingress_server_id = Number(body.managed_server_id) === Number(row?.managed_server_id)
+            ? row.ingress_server_id ?? null : null;
+          if (!row) body.listen_port = body.endpoint_port;
           body.certificate = { mode: certMode.value };
           if (certMode.value === 'dns' || certMode.value === 'http') body.certificate.email = body.cert_email;
           if (certMode.value === 'http') body.certificate.http_port = Number(body.cert_http_port);
@@ -259,9 +239,9 @@
             dnsEditor.capture(certSettings, dnsConfig, { context: 'tunnel' });
             Object.assign(body.certificate, { dns_provider: dnsConfig.dns_provider, dns_env: dnsConfig.dns_env ?? {} });
           } else if (certMode.value === 'content') {
-            Object.assign(body.certificate, { cert_content: body.cert_content, key_content: body.key_content });
+            Object.assign(body.certificate, window.SpeedboxCopy.changes(certSettings));
           }
-          for (const key of ['mode', 'cert_mode', 'cert_email', 'cert_http_port', 'cert_content', 'key_content']) delete body[key];
+          for (const key of ['cert_mode', 'cert_email', 'cert_http_port', 'cert_content', 'key_content']) delete body[key];
           body.dns = body.dns.split(/[,،]/).map(item => item.trim()).filter(Boolean);
           const button = form.querySelector('[type=submit]');
           button.disabled = true;
@@ -281,7 +261,7 @@
         ui.enhanceControls?.(form);
       }
 
-      return { load, redraw: render, dispose() { disposed = true; clearTimeout(timer); clearTimeout(resultTimer); } };
+      return { load, redraw: resultsView.draw, dispose() { disposed = true; clearTimeout(timer); clearTimeout(resultTimer); } };
     },
   };
 })();

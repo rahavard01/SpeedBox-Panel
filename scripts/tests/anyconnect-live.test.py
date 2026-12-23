@@ -72,6 +72,17 @@ try:
         time.sleep(1)
     else:
         raise RuntimeError('OpenConnect did not establish an authenticated and accounted DTLS session')
+    # A country becoming active and then idle must not replace the VPN session.
+    original = next(row for row in sessions if row.get('Username') == account['username'])
+    for kbps in (5000, 500, 10000):
+        host.control({'policy': policy, 'action': 'sync', 'accounts': [account | {'speed_kbps': kbps}]})
+        online = json.loads(host.occtl(policy, '--json', 'show', 'users'))
+        assert any(row.get('ID') == original['ID'] and row.get('State') == 'connected'
+                   and row.get('Username') == account['username'] for row in online)
+        for hook in ('ingress', 'egress'):
+            rules = host.run('tc', 'filter', 'show', 'dev', original['Device'], hook)
+            assert ('police' in rules) == (kbps != 10000), rules
+    print('Rate changes preserved the active AnyConnect session.')
     host.control({'policy': policy, 'action': 'sync', 'accounts': [account | {'banned': True}]})
     report = host.control({'policy': policy, 'action': 'report'})
     assert report['accounts'][account['id']]['online'] == 0, 'Blocked account still has an active connection'
