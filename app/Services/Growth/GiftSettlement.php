@@ -237,11 +237,11 @@ final class GiftSettlement
     }
 
     /** @return array{0:\Illuminate\Support\Collection,1:?string} Eligible accounts and the reason for waiting. */
-    public static function destinations(UserBotSetting $bot,UserBotSession $s,string $service): array
+    public static function destinations(UserBotSetting $bot,UserBotSession $s,?string $service): array
     {
         $reservations=app(SubscriptionReservationService::class);
         $blocked=[];
-        $targets=Gifts::owned($bot,$s,$service)->filter(function($entry)use($reservations,$service,&$blocked){
+        $targets=Gifts::owned($bot,$s,$service,$service===null)->filter(function($entry)use($reservations,&$blocked){
             $u=$entry->user;
             try {
                 $reservations->assertAvailable($u);
@@ -249,7 +249,7 @@ final class GiftSettlement
                 $blocked[$reservations->current($u->id)?'reservation':'order']=true;
                 return false;
             }
-            if ($service!=='smartdns' && $reservations->periodic($u) && ($u->next_reset_at??0)<=time()+86400) {
+            if (($u->service_type??'v2ray')!=='smartdns' && $reservations->periodic($u) && ($u->next_reset_at??0)<=time()+86400) {
                 $blocked['reset']=true;
                 return false;
             }

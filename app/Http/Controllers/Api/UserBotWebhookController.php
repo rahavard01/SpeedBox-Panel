@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Services\Growth\{ContestBot, FriendContest, GiftBot};
+use App\Services\Growth\{ContestBot, FriendContest, GiftBot, WheelBot};
 use App\Services\Store\StoreBot;
 use App\Services\UserBot\{BotAccountMenu, BotAccounts, BotUsername};
 use Illuminate\Support\Facades\{Cache, Schema};
@@ -304,6 +304,15 @@ class UserBotWebhookController extends Controller
             return response()->json(['ok' => true]);
         }
 
+        $growthPrompt = $callbackQuery && (string)$telegramUserId === (string)$chatId
+            ? UserBotTelegram::growthPromptId((array)$message) : 0;
+        if ($telegramUserId && (string)$telegramUserId===(string)$chatId && data_get($message,'chat.type')==='private'
+            && $session->state!=='manager' && (string)$chatId!==(string)$setting->owner_telegram_chat_id
+            && ($callbackQuery ? str_starts_with($text,'wheel:') : in_array($text,[WheelBot::MENU,WheelBot::HISTORY],true))) {
+            (new WheelBot($bot,$setting,$session))->handle($text,$callbackQueryId,$growthPrompt);
+            return response()->json(['ok'=>true]);
+        }
+
         if ($telegramUserId && ($session->state==='store' || in_array($text,[StoreBot::MENU,StoreBot::HISTORY,'/paysupport'],true)
             || ($callbackQuery && str_starts_with($text,'store:')))
             && (new StoreBot($bot,$setting,$session))->handle($text,$callbackQueryId,(int)data_get($message,'message_id'))) {
@@ -321,6 +330,7 @@ class UserBotWebhookController extends Controller
         if ($callbackQuery && $telegramUserId && preg_match('/^contest:(menu|terms|results):([1-9][0-9]*)$/D',$text,$match)) {
             if ($callbackQueryId) $bot->answerCallbackQuery($callbackQueryId);
             ContestBot::show($bot,$setting,$session,$match[1],(int)$match[2]);
+            if ($match[1] !== 'results') $bot->dismissGrowthPrompt($chatId,$growthPrompt);
             return response()->json(['ok'=>true]);
         }
         if ($text === 'userbot_check_join' && $telegramUserId) {
@@ -345,12 +355,13 @@ class UserBotWebhookController extends Controller
             if ((string) $chatId !== (string) $setting->owner_telegram_chat_id && $session->state !== 'manager') {
                 $session->update(['state' => null, 'state_data' => null]);
                 $this->sendHome($bot, $setting, $session);
+                $bot->dismissGrowthPrompt($chatId,$growthPrompt);
             }
             return response()->json(['ok' => true]);
         }
 
         if ($giftAction) {
-            app(GiftBot::class)->handle($bot,$setting,$session,$text,$callbackQueryId);
+            app(GiftBot::class)->handle($bot,$setting,$session,$text,$callbackQueryId,$growthPrompt);
             return response()->json(['ok'=>true]);
         }
 

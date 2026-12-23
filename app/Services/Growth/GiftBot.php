@@ -128,7 +128,7 @@ final class GiftBot
         return [$msg.($list->isEmpty()?'هنوز دعوتی ثبت نشده است.':''),[...$rows,[BotAccounts::BACK,$origin]]];
     }
 
-    public function handle(UserBotTelegram $api,UserBotSetting $b,UserBotSession $s,string $text,?string $callback): void
+    public function handle(UserBotTelegram $api,UserBotSetting $b,UserBotSession $s,string $text,?string $callback,int $prompt=0): void
     {
         $chat=$s->telegram_chat_id;
         if ($callback) {
@@ -249,13 +249,17 @@ final class GiftBot
             $send("🎁 <b>".e($c->title)."</b>\n\n".$description.($sources?'':"\n\n".$empty),
                 [...$rows,[self::HISTORY,'history:0:show:'.$id],['📜 شرایط رویداد','terms:'.$id],$back]);
         } catch (\DomainException $e) {
+            $prompt=0;
             $message=$e->getMessage()===Gifts::WALLET_ERROR
                 ? "در حال حاضر امکان فعال‌سازی هدیه وجود ندارد.\n\nلطفاً کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید."
                 : $e->getMessage();
             $send('⚠️ '.e($message),[$back]);
         } catch (\Throwable $e) {
+            $prompt=0;
             Log::warning('growth.bot',['type'=>$e::class,'setting'=>$b->id]);
             $send('⚠️ انجام عملیات ممکن نشد. دوباره تلاش کنید.',[$back]);
+        } finally {
+            if ($callback && $prompt) $api->dismissGrowthPrompt($chat,$prompt);
         }
     }
 }

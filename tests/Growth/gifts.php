@@ -107,7 +107,20 @@ check(Campaigns::live($other)->isEmpty(),'unrelated bot has no campaigns');
 $app->instance(Illuminate\Cache\RateLimiter::class,new Illuminate\Cache\RateLimiter($app['cache']));
 $telegram=new class('test') extends App\Services\UserBot\UserBotTelegram {
     public array $out=[];
+    public array $calls=[];
+    public bool $failDelete=false;
+    public function deleteMessage(string|int $chatId,string|int $messageId): void {
+        $this->calls[]='delete:'.$messageId;
+        if ($this->failDelete) throw new RuntimeException('delete failed');
+    }
+    public function editMessageReplyMarkup(string|int $chatId,string|int $messageId): void {
+        $this->calls[]='clear:'.$messageId;
+    }
+    public function wheelAnimation(string $chat): void {
+        $this->calls[]='animate';
+    }
     public function sendMessage(string|int $chatId,string $text,?array $keyboard=null,bool $protectContent=false): array {
+        $this->calls[]='send';
         return $this->out=[$text,$keyboard];
     }
     public function sendAccount(string|int $chatId,?object $account,string $url,string $text,?array $keyboard,bool $partner=false,bool $profiles=true): array {
@@ -115,6 +128,7 @@ $telegram=new class('test') extends App\Services\UserBot\UserBotTelegram {
     }
     public function answerCallbackQuery(string $callbackQueryId,string $text='',bool $showAlert=false): void {}
 };
+require __DIR__.'/wheel.php';
 $handler=new App\Services\Growth\GiftBot;
 $backTo=function($action)use($telegram){
     $rows=$telegram->out[1]['inline_keyboard'];
@@ -149,7 +163,9 @@ $handler->handle($telegram,$b,$s,'gift:new:1','new');
 check($telegram->out[1]['inline_keyboard'][0][0]['callback_data']==='gift:issue:1:v2ray','choose service instead of account');
 check($backTo('show:1'),'service picker returns to campaign');
 denied(fn()=>$g->issue($b,$s,1,'wireguard','wrong-service'),'unowned service');
-$handler->handle($telegram,$b,$s,'gift:terms:1','terms');
+$telegram->calls=[];
+$handler->handle($telegram,$b,$s,'gift:terms:1','terms',407);
+check($telegram->calls===['send','delete:407'],'gift terms replaces only its previous prompt');
 check($backTo('show:1') && str_contains($telegram->out[0],'این پاداش به اکانت شما اضافه خواهد شد.')
     && str_contains($telegram->out[0],'پس از فعال‌سازی هدیه، اکانت جدید بخرد')
     && str_contains($telegram->out[0],'۳۰ گیگابایت') && str_contains($telegram->out[0],'طرح رزرو'),'approved terms and minimum');

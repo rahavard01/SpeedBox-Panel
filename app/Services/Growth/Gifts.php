@@ -29,7 +29,7 @@ final class Gifts
             && DB::table('growth_gifts')->where('trial_id',$user->id)->exists();
     }
 
-    public static function owned(UserBotSetting $b,UserBotSession $s,?string $service=null)
+    public static function owned(UserBotSetting $b,UserBotSession $s,?string $service=null,bool $wheel=false)
     {
         $ids=DB::table('user_bot_orders')->where(['session_id'=>$s->id,'setting_id'=>$b->id,'status'=>'done'])
             ->where(fn($q)=>$q->where('order_type','buy_account')
@@ -37,6 +37,15 @@ final class Gifts
                     ->whereIn('target_user_id',DB::table('growth_gifts')->where(['recipient'=>$s->id,'setting_id'=>$b->id])->select('trial_id'))))
             ->whereNotNull('payment_confirmed_at')->where('amount','>',0)->where('plan_key','not like','%test')
             ->pluck('target_user_id')->filter()->all();
+        if ($wheel && \Illuminate\Support\Facades\Schema::hasTable(WheelRules::TABLE)) {
+            $awards=DB::table(WheelRules::TABLE)->where(['setting_id'=>$b->id,'owner_id'=>$b->owner_id,'kind'=>'account','player'=>$s->telegram_user_id])->select('account_id');
+            $renewed=DB::table('user_bot_orders')->where(['session_id'=>$s->id,'setting_id'=>$b->id,'status'=>'done'])
+                ->where(fn($q)=>$q->where('order_type','renew_account')->orWhere(fn($volume)=>$volume
+                    ->where('order_type','buy_traffic')->where('plan_key','like','%volume_gig')))
+                ->whereNotNull('payment_confirmed_at')->where('amount','>',0)->where('plan_key','not like','%test')
+                ->whereIn('target_user_id',$awards)->pluck('target_user_id')->all();
+            $ids=array_merge($ids,$renewed);
+        }
         if (!$ids) return collect();
         $owner=DB::table('panel_users')->find($b->owner_id);
         if (!$owner || $owner->banned) return collect();
@@ -84,6 +93,10 @@ final class Gifts
 
     public static function label(string $type,array $meta): ?string
     {
+        if (isset($meta['wheel_prize'])) {
+            $action=match ($type) {'gift_hold'=>'رزرو هزینه','gift_release'=>'آزادسازی رزرو',default=>'جایزه'};
+            return $action.' گردونه شانس · '.$meta['wheel_prize'];
+        }
         if($type==='league_prize') return 'جایزه لیگ نمایندگان';
         if($type==='campaign_reward' && isset($meta['title'])) return 'پاداش «'.$meta['title'].'»';
         if(!in_array($type,['gift_trial','gift_reward']) || !isset($meta['grant_quantity'],$meta['grant_unit'],$meta['campaign_title'])) return null;
@@ -153,7 +166,7 @@ final class Gifts
                 && $c && $c->active && $c->starts<=time() && time()<$c->ends);
             $r=Campaigns::rules($c);
             Campaigns::require(!isset($r['budget']),'ابتدا شرایط جدید رویداد را تأیید کنید.');
-            Campaigns::require(!FriendContest::isContest($r));
+            Campaigns::require(($r['kind']??'friends')==='friends');
             $direct=$bot->owner_type==='admin';
             $sender=self::key($s);
             $request=self::requestHash($s,$callback);

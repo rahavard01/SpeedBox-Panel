@@ -132,7 +132,7 @@ final class Campaigns
     {
         if (!self::available($bot) || !Schema::hasColumn('growth_campaigns','setting_id')) return collect();
         return self::owned($bot)->where('active',1)->where('starts','<=',time())->where('ends','>',time())->orderBy('id')->get()
-            ->reject(fn($c)=>isset(self::rules($c)['budget']) || FriendContest::isContest(self::rules($c)))->values();
+            ->reject(fn($c)=>(self::rules($c)['kind']??'friends')==='wheel' || isset(self::rules($c)['budget']) || FriendContest::isContest(self::rules($c)))->values();
     }
 
     public static function plans(array $rules,UserBotSetting $bot)

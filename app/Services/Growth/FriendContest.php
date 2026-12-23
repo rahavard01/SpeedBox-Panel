@@ -47,7 +47,7 @@ final class FriendContest
         }
         $open = Campaigns::owned($bot)->where('ends', '>', time())->whereNull('rules->removed_at');
         if (! $bot->active_users_only && ! empty($data['active_users_only'])) {
-            abort_if((clone $open)->where('active', true)->whereNull('rules->budget')->exists(), 422,
+            abort_if((clone $open)->where('active', true)->where(fn($q)=>$q->whereNull('rules->kind')->orWhere('rules->kind','!=','wheel'))->whereNull('rules->budget')->exists(), 422,
                 'برای فعال‌سازی ورود اجباری کاربران، ابتدا رویدادهای جذب کاربران جدید را متوقف کنید.');
         }
         $enabled = (bool) ($data['force_channel_join_enabled'] ?? $bot->force_channel_join_enabled);

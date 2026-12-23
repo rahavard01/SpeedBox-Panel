@@ -441,6 +441,55 @@ class UserBotTelegram
         return $sent;
     }
 
+    public static function growthPromptId(array $message): int
+    {
+        $rows = $message['reply_markup']['inline_keyboard'] ?? [];
+        if (($message['chat']['type'] ?? null) !== 'private' || !$rows) return 0;
+        foreach ($rows as $row) {
+            foreach ($row as $button) {
+                if (isset($button['url'])) return 0;
+            }
+        }
+        if (count($rows) === 1 && ($rows[0][0]['callback_data'] ?? '') === 'wheel:history:0') return 0;
+        foreach ($message['entities'] ?? [] as $entity) {
+            if (in_array($entity['type'] ?? '', ['code','pre','url','text_link'], true)) return 0;
+        }
+        return (int)($message['message_id'] ?? 0);
+    }
+
+    public function dismissGrowthPrompt(string|int $chatId, int $messageId): void
+    {
+        if ($messageId <= 0) return;
+        try {
+            $this->deleteMessage($chatId, $messageId);
+        } catch (\Throwable) {
+            try {
+                $this->editMessageReplyMarkup($chatId, $messageId);
+            } catch (\Throwable) {}
+        }
+    }
+
+    public function wheelAnimation(string $chat): void
+    {
+        $path=resource_path('bot/lucky-wheel.mp4');
+        $key='wheel:animation:'.hash('sha256',$this->token).':'.filemtime($path);
+        $file=Cache::get($key);
+        $request=Http::timeout(6);
+        $payload=['chat_id'=>$chat,'disable_notification'=>'true'];
+        if ($file) $payload['animation']=$file;
+        else $request->attach('animation',file_get_contents($path),'wheel.mp4',['Content-Type'=>'video/mp4']);
+        $res=$request->post($this->apiUrl('sendAnimation'),$payload);
+        if (!$res->json('ok')) {
+            Cache::forget($key);
+            return;
+        }
+        if ($id=$res->json('result.animation.file_id')) Cache::put($key,$id,604800);
+        if ($message=$res->json('result.message_id')) {
+            usleep(2400000);
+            $this->deleteMessage($chat,$message);
+        }
+    }
+
     public function storeDocument(string $chat,string $contents,string $caption): void
     {
         [$name,$encoded] = json_decode($contents,true,flags:JSON_THROW_ON_ERROR);

@@ -4,7 +4,7 @@ namespace App\Services\UserBot;
 
 use App\Models\{UserBotAccount, UserBotPlan, UserBotSession, UserBotSetting};
 use App\Services\{AccountTariffResolver, BotAccountMessages, RuntimeSetting, SubscriptionReservationService, SubscriptionServiceType, SubscriptionValidity};
-use App\Services\Growth\{Campaigns, ContestBot, GiftBot, Gifts};
+use App\Services\Growth\{Campaigns, ContestBot, GiftBot, Gifts, WheelBot};
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -150,6 +150,7 @@ final class BotAccounts
         if ($this->hasOpenReward() && Campaigns::live($this->setting)->isEmpty()) {
             $keyboard['keyboard'][] = [GiftBot::HISTORY];
         }
+        foreach (WheelBot::rows($this->setting,$this->session) as $row) $keyboard['keyboard'][]=$row;
         return $keyboard;
     }
 
@@ -172,6 +173,6 @@ final class BotAccounts
                 $gift = [[GiftBot::HISTORY]];
             }
         }
-        return UserBotKeyboard::reply([...$rows, [self::INFO], [self::MINE], ...\App\Services\Store\StoreBot::rows($this->setting,$this->session), ...$gift, ...ContestBot::rows($this->setting,$this->session), ['📘 راهنمای اتصال'], ['❓ سوالات متداول', '💬 پشتیبانی']]);
+        return UserBotKeyboard::reply([...$rows, [self::INFO], [self::MINE], ...\App\Services\Store\StoreBot::rows($this->setting,$this->session), ...$gift, ...ContestBot::rows($this->setting,$this->session), ...WheelBot::rows($this->setting,$this->session), ['📘 راهنمای اتصال'], ['❓ سوالات متداول', '💬 پشتیبانی']]);
     }
 }

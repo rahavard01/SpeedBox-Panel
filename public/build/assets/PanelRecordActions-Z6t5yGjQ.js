@@ -1,0 +1,1 @@
+import{_ as a,aw as s,z as r,aE as c,ar as n}from"./app-DH-aJzOx.js";const t={__name:"PanelRecordActions",props:{mobile:Boolean},setup(e){return(o,l)=>(s(),r("div",{class:n(["panel-record-actions",{"panel-record-actions--mobile":e.mobile}]),dir:"rtl"},[c(o.$slots,"default")],2))}},d=a(t,[["__scopeId","data-v-77fce370"]]);export{d as P};
