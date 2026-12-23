@@ -1,0 +1,1 @@
+import{a4 as e}from"./app-DRPcvanZ.js";async function s(){const{data:t}=await e.get("/admin/transactions/panel-codes");return t.sort((a,n)=>a.localeCompare(n,"fa")).map(a=>({value:a,label:a}))}export{s as f};

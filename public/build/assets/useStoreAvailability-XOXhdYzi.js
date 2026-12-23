@@ -1,0 +1,1 @@
+import{au as s,a4 as r,aA as l}from"./app-DRPcvanZ.js";function u(t){const a=l(!1);return s(async()=>{try{const{data:e}=await r.get("/store",{params:{availability:t}});a.value=e?.available===!0}catch{a.value=!1}}),a}export{u};
