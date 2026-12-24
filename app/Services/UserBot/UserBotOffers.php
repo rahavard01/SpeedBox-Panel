@@ -3,8 +3,11 @@
 namespace App\Services\UserBot;
 
 use App\Models\{UserBotOffer, UserBotOrder, UserBotPlan, UserBotSession, UserBotSetting};
+use App\Services\Growth\FirstPurchase;
+use App\Services\SubscriptionServiceType;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 final class UserBotOffers
 {
@@ -15,7 +18,34 @@ final class UserBotOffers
         )->values();
     }
 
-    private function eligible(UserBotSetting $setting, UserBotPlan $plan): bool
+    public function catalog(UserBotSetting $setting): Collection
+    {
+        $plans = $this->plans($setting);
+        $services = [];
+        $keys = $plans->map(fn ($plan) => UserBotPlan::normalizedKey($plan->plan_key))->unique();
+        foreach (DB::table('panel_plan as pp')
+            ->join('panel_tariff_groups as g', 'g.id', '=', 'pp.tariff_group_id')
+            ->join('v2_plan as p', 'p.id', '=', 'pp.v2_plan_id')
+            ->where('pp.enable', 1)->where('g.enable', 1)->whereIn('pp.plan_key', $keys)
+            ->get(['g.id', 'g.group_type', 'g.is_default', 'pp.plan_key', 'p.service_type']) as $row) {
+            $label = SubscriptionServiceType::label(SubscriptionServiceType::of($row));
+            $services[$row->id.'_'.$row->plan_key] = $label;
+            if ($row->is_default && $row->group_type === ($row->plan_key === 'volume_gig' ? 'volume' : 'time')) {
+                $services[$row->plan_key] = $label;
+            }
+        }
+
+        return $plans->map(fn (UserBotPlan $plan) => [
+            'key' => $plan->plan_key,
+            'service' => $services[$plan->plan_key] ?? null,
+            'title' => $plan->title,
+            'group' => UserBotPlanGroups::displayName($plan->group_name ?? ''),
+            'price' => $plan->price,
+            'per_gb' => str_ends_with($plan->plan_key, 'volume_gig'),
+        ]);
+    }
+
+    public function eligible(UserBotSetting $setting, UserBotPlan $plan): bool
     {
         return $plan->is_enabled && $plan->price > 0
             && !in_array(UserBotPlan::normalizedKey($plan->plan_key), ['test', 'traffic_gig', 'gig'], true)
@@ -64,7 +94,25 @@ final class UserBotOffers
     }
 
     public function quote(
-        UserBotSetting $setting, UserBotSession $session, string $key, int $units, ?string $code = null
+        UserBotSetting $setting, UserBotSession $session, string $key, int $units, ?string $code = null,
+        ?string $orderType = null
+    ): ?array {
+        $first = $orderType === 'buy_account' ? FirstPurchase::eligible($setting, $session) : null;
+        return $this->price($setting, $session, $key, $units, $code, $first);
+    }
+
+    public function keyboardPlans(UserBotSetting $setting, UserBotSession $session, Collection $plans): array
+    {
+        $first = $session->state === 'buy_select_group' ? FirstPurchase::eligible($setting, $session) : null;
+        return $plans->map(function (array $plan) use ($setting, $session, $first) {
+            $quote = $this->price($setting, $session, $plan['plan_key'], 1, null, $first);
+            if (isset($quote['first_campaign_id'])) return $plan + ['first_percent' => $quote['percent']];
+            return $plan + ['has_offer' => !empty($quote['id'])];
+        })->all();
+    }
+
+    private function price(
+        UserBotSetting $setting, UserBotSession $session, string $key, int $units, ?string $code, ?array $first
     ): ?array {
         $plan = UserBotPlan::query()->where('setting_id', $setting->id)->where('plan_key', $key)->first();
         if (!$plan || !$this->eligible($setting, $plan)) {
@@ -124,6 +172,14 @@ final class UserBotOffers
             ->where('setting_id', $setting->id)->where('code', $code)->exists()) {
             $quote['code_error'] = 'unavailable';
         }
+        if ($first && FirstPurchase::applies($first, $key)) {
+            $amount = (int) round($base * (100 - $first['percent']) / 100);
+            if ($amount > 0 && $amount < $base && $amount <= $quote['amount']) {
+                $quote = array_replace($quote, ['amount' => $amount, 'id' => null, 'remaining' => null,
+                    'title' => FirstPurchase::TITLE, 'uses_code' => false, 'first_campaign_id' => $first['id'],
+                    'percent' => $first['percent']]);
+            }
+        }
         return $quote;
     }
 
@@ -135,14 +191,24 @@ final class UserBotOffers
             return ['payload' => $payload];
         }
 
-        UserBotSetting::query()->whereKey($setting->id)->lockForUpdate()->firstOrFail();
+        $setting = UserBotSetting::query()->whereKey($setting->id)->lockForUpdate()->firstOrFail();
         $quote = $this->quote($setting, $session, $data['selected_plan']['plan_key'],
-            max(1, (int) ($data['traffic_gb'] ?? 1)), $data['offer_code'] ?? null);
+            max(1, (int) ($data['traffic_gb'] ?? 1)), $data['offer_code'] ?? null, $data['order_type']);
         if (!$quote || $quote['amount'] !== (int) $data['amount']
+            || ($quote['first_campaign_id'] ?? null) !== ($data['offer_quote']['first_campaign_id'] ?? null)
+            || (isset($quote['first_campaign_id']) && ($quote['base'] !== ($data['offer_quote']['base'] ?? null)
+                || $quote['percent'] !== ($data['offer_quote']['percent'] ?? null)))
             || $quote['id'] !== ($data['offer_quote']['id'] ?? null)) {
             throw new UserBotOfferChanged();
         }
 
+        if (isset($quote['first_campaign_id'])) {
+            return ['first_campaign_id' => $quote['first_campaign_id'], 'first_base_amount' => $quote['base'],
+                'payload' => $payload + ['first_purchase' => [
+                    'campaign_id' => $quote['first_campaign_id'], 'percent' => $quote['percent'],
+                    'base' => $quote['base'], 'discount' => $quote['base'] - $quote['amount'], 'amount' => $quote['amount'],
+                ]]];
+        }
         if ($quote['id'] === null) {
             return ['payload' => $payload];
         }

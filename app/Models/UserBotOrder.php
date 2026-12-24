@@ -59,6 +59,8 @@ class UserBotOrder extends Model
     protected $fillable = [
         'setting_id',
         'offer_id',
+        'first_campaign_id',
+        'first_base_amount',
         'offer_receipt_deadline',
         'session_id',
         'order_type',
@@ -105,6 +107,8 @@ class UserBotOrder extends Model
     protected $casts = [
         'traffic_gb' => 'integer',
         'offer_id' => 'integer',
+        'first_campaign_id' => 'integer',
+        'first_base_amount' => 'integer',
         'amount' => 'integer',
         'card_sms_payable_amount' => 'integer',
         'card_sms_unique_extra' => 'integer',

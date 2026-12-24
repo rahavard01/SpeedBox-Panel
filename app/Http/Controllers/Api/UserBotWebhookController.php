@@ -26,6 +26,7 @@ use App\Services\UserBot\UserBotOrderDeliveryService;
 use App\Services\UserBot\UserBotCardPaymentIntentService;
 use App\Services\UserBot\UserBotOfferChanged;
 use App\Services\UserBot\UserBotOffers;
+use App\Services\Growth\FirstPurchase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use App\Services\TariffConnectionPolicy;
@@ -1359,10 +1360,7 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
-            $keyboardPlans = $plans->map(function (array $plan) use ($setting, $session) {
-                $quote = app(UserBotOffers::class)->quote($setting, $session, $plan['plan_key'], 1);
-                return $plan + ['has_offer' => !empty($quote['id'])];
-            })->all();
+            $keyboardPlans = app(UserBotOffers::class)->keyboardPlans($setting, $session, $plans);
             $session->update([
                 'state' => $session->state === 'buy_select_group' ? 'buy_select_plan' : 'renew_select_plan',
                 'state_data' => ['plans' => $keyboardPlans],
@@ -1797,7 +1795,7 @@ class UserBotWebhookController extends Controller
                     }
 
                     $deadline = $order->offer_receipt_deadline ?? $order->card_sms_expires_at;
-                    if (($order->order_type==='store' || $order->offer_id || $order->offer_receipt_deadline || $order->requested_email) && $deadline && $deadline->lte(now())
+                    if (($order->order_type==='store' || $order->offer_id || $order->first_campaign_id || $order->offer_receipt_deadline || $order->requested_email) && $deadline && $deadline->lte(now())
                         && in_array($order->status, ['card_waiting_payment', 'expired'], true)) {
                         if ($order->status === 'card_waiting_payment' && ($order->order_type==='store' || $order->offer_receipt_deadline)) {
                             $order->update(['status' => 'expired']);
@@ -1988,6 +1986,7 @@ class UserBotWebhookController extends Controller
                 return response()->json(['ok' => true]);
             }
 
+            $welcome = FirstPurchase::greeting($setting, $session, $plans);
             $options = BotAccountMessages::serviceOptions($plans->map(fn ($p) => $this->serviceOfBotPlan((string)$p->plan_key))->all());
             if (count($options) > 1) {
                 $session->update(['state' => 'buy_select_service', 'state_data' => ['plans' => $plans->map(fn ($p) => [
@@ -1996,7 +1995,7 @@ class UserBotWebhookController extends Controller
                 ])->values()->all()]]);
                 $rows = array_values(array_map(fn ($label) => [['text' => $label]], $options));
                 $rows[] = [['text' => '⬅️ بازگشت']];
-                $bot->sendMessage($chatId, 'سرویس مورد نظر را انتخاب کنید:', ['keyboard' => $rows, 'resize_keyboard' => true]);
+                $bot->sendMessage($chatId, $welcome.'سرویس مورد نظر را انتخاب کنید:', ['keyboard' => $rows, 'resize_keyboard' => true]);
                 return response()->json(['ok' => true]);
             }
 
@@ -2016,7 +2015,7 @@ class UserBotWebhookController extends Controller
 
             $bot->sendMessage(
                 $chatId,
-                "طرح مورد نظر را انتخاب کنید:",
+                $welcome."طرح مورد نظر را انتخاب کنید:",
                 $this->planGroupKeyboard($session)
             );
 
@@ -2705,7 +2704,7 @@ class UserBotWebhookController extends Controller
     private function withOfferQuote(UserBotSetting $setting, UserBotSession $session, array $data, ?string $code = null): array
     {
         $quote = app(UserBotOffers::class)->quote($setting, $session, $data['selected_plan']['plan_key'],
-            (int) ($data['traffic_gb'] ?? 1), $code);
+            (int) ($data['traffic_gb'] ?? 1), $code, $data['order_type'] ?? null);
         $data['amount'] = $quote['amount'] ?? ((int) $data['selected_plan']['price'] * (int) ($data['traffic_gb'] ?? 1));
         if ($quote !== null || array_key_exists('offer_quote', $data)) {
             $data['offer_quote'] = $quote;
@@ -2719,6 +2718,8 @@ class UserBotWebhookController extends Controller
         $previous = $session->state_data ?? [];
         $data = $this->withOfferQuote($setting, $session, $previous, $previous['offer_code'] ?? null);
         $notice = match (true) {
+            !empty($previous['offer_quote']['first_campaign_id']) && empty($data['offer_quote']['first_campaign_id'])
+                => '⚠️ تخفیف اولین خرید دیگر برای این سفارش قابل استفاده نیست',
             !empty($previous['offer_quote']['id']) && empty($data['offer_quote']['id']) => '⚠️ این جشنواره دیگر قابل استفاده نیست.',
             (int) ($previous['amount'] ?? 0) !== (int) $data['amount'] => '⚠️ مبلغ پرداخت به‌روز شد.',
             default => '',
@@ -2736,6 +2737,7 @@ class UserBotWebhookController extends Controller
                 ->where('order_type', $data['order_type'])->where('account_email', in_array($data['order_type'],['buy_account','store'],true) ? null : $session->account_email)
                 ->latest('id')->first();
             if ($existing && (string) $existing->requested_email === strtolower($data['requested_email'] ?? '')
+                && $existing->first_campaign_id === ($data['offer_quote']['first_campaign_id'] ?? null)
                 && $existing->offer_id === ($data['offer_quote']['id'] ?? null)
                 && $existing->plan_key === $data['selected_plan']['plan_key']
                 && $existing->amount === (int) $data['amount'] && $existing->traffic_gb === $data['traffic_gb']) {
@@ -2746,7 +2748,7 @@ class UserBotWebhookController extends Controller
                 'telegram_chat_id' => $session->telegram_chat_id,
                 'telegram_username' => $session->telegram_username,
             ]);
-            if ($data['order_type'] !== 'store' && empty($offer['offer_id']) && empty($data['requested_email'])
+            if ($data['order_type'] !== 'store' && empty($offer['offer_id']) && empty($offer['first_campaign_id']) && empty($data['requested_email'])
                 && !\App\Services\WireGuardCapacity::plan((string) $data['selected_plan']['plan_key'])) {
                 return null;
             }
@@ -2802,7 +2804,13 @@ class UserBotWebhookController extends Controller
         } elseif (($data['order_type'] ?? '') !== 'buy_account' && $session->account_email && !empty($session->account_snapshot)) {
             $message .= BotAccountMessages::userRow((object) $session->account_snapshot)."\n\n";
         }
-        if (!empty($quote['id'])) {
+        if (isset($quote['first_campaign_id'])) {
+            $percent = \App\Support\JalaliDateFormatter::persianDigits((string)$quote['percent']);
+            $message .= "🎁 <b>تخفیف اولین خرید</b>\n"
+                .'قیمت عادی: '.BotAccountMessages::money($quote['base'])."\n"
+                ."تخفیف ({$percent}٪): ".BotAccountMessages::money($quote['base'] - $quote['amount'])."\n"
+                .'مبلغ قابل پرداخت: <b>'.BotAccountMessages::money($quote['amount'])."</b>\n\n";
+        } elseif (!empty($quote['id'])) {
             $title = preg_match('/^جشنواره(?:\s|ٔ|‌|$)/u', $quote['title']) ? $quote['title'] : 'جشنوارهٔ '.$quote['title'];
             $message .= '🏷 <b>'.e($title)."</b>\n"
                 .'قیمت عادی: '.BotAccountMessages::money($quote['base'])."\n"

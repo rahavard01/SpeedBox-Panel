@@ -8,6 +8,8 @@ use App\Services\Growth\Campaigns;
 use App\Services\Growth\FriendContest;
 use App\Services\Growth\ReferralRewards;
 use App\Services\Growth\WheelRules;
+use App\Services\Growth\FirstPurchase;
+use App\Services\UserBot\UserBotOffers;
 use Illuminate\Support\Facades\Schema;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -70,7 +72,7 @@ final class GrowthController extends Controller
         abort_if($request->boolean('preview') !== $preview, 409, 'وضعیت ربات تغییر کرده است. صفحه را تازه کنید.');
         $range = $request->validate([
             'scope' => $admin ? 'sometimes|in:all,direct,partners' : 'sometimes|in:mine',
-            'kind' => 'sometimes|in:all,friends,contest,reward,wheel',
+            'kind' => 'sometimes|in:all,friends,contest,reward,wheel,first_purchase',
             'from' => 'required|date_format:Y-m-d',
             'to' => 'required|date_format:Y-m-d|after_or_equal:from',
         ]);
@@ -96,8 +98,8 @@ final class GrowthController extends Controller
         };
         $campaigns = $scoped('growth_campaigns');
         $created = $inRange(clone $campaigns, 'created_at')->whereNull('rules->removed_at');
-        if ($kind === 'wheel') {
-            $created->where('rules->kind','wheel');
+        if (in_array($kind, ['wheel','first_purchase'], true)) {
+            $created->where('rules->kind', $kind);
         } elseif ($kind === 'contest') {
             $created->where('rules->kind','contest')->where(fn ($q) => $q->whereNull('rules->mode')->orWhere('rules->mode','competition'));
         } elseif ($kind === 'reward') {
@@ -167,6 +169,13 @@ final class GrowthController extends Controller
             $stats += (array) $winners + (array) $paid;
             $activity->union($finalized->select('id as campaign_id'))->union($delivered->select('campaign_id'));
         }
+        if (in_array($kind, ['all','first_purchase'], true) && FirstPurchase::ready()) {
+            $sales = FirstPurchase::report(FirstPurchase::orders(clone $campaigns), $from, $until);
+            foreach (['first_sales','first_pending','first_gross','first_discount','first_net'] as $metric) {
+                $stats[$metric] = array_sum(array_column($sales, $metric));
+            }
+            if ($sales) $activity->union((clone $campaigns)->whereIntegerInRaw('id', array_keys($sales))->select('id as campaign_id'));
+        }
         $prizes = [];
         if (in_array($kind,['all','wheel']) && Schema::hasTable(WheelRules::TABLE)) {
             $spins=$inRange($scoped(WheelRules::TABLE),'created_at');
@@ -197,13 +206,15 @@ final class GrowthController extends Controller
             abort_unless($c && !isset(Campaigns::rules($c)['removed_at']),409,'رویداد در دسترس نیست یا تغییر کرده است.');
             $contest = FriendContest::isContest(Campaigns::rules($c));
             $wheel=(Campaigns::rules($c)['kind']??'')==='wheel';
-            $hasInvites = DB::table($wheel ? WheelRules::TABLE : ($contest ? 'growth_contest_entries' : 'growth_gifts'))->where('campaign_id', $id)->exists();
+            $first = (Campaigns::rules($c)['kind'] ?? '') === 'first_purchase';
+            $hasInvites = $first ? DB::table('user_bot_orders')->where('first_campaign_id', $id)->exists()
+                : DB::table($wheel ? WheelRules::TABLE : ($contest ? 'growth_contest_entries' : 'growth_gifts'))->where('campaign_id', $id)->exists();
             if ($contest) {
                 abort_if(DB::table('growth_contest_prizes')->where('campaign_id', $id)->whereNull('delivered_at')->exists(),
                     422, 'ابتدا تحویل جایزه‌های باقی‌مانده را ثبت کنید');
             }
             abort_if($contest && !ReferralRewards::enabled(Campaigns::rules($c)) && $hasInvites && !isset(Campaigns::rules($c)['finalized_at']),422,'ابتدا نتیجه نهایی مسابقه را تأیید کنید.');
-            abort_unless($this->canRemove($c,$hasInvites),422,'رویداد دعوت فعال دارد. ابتدا رویداد را متوقف کنید یا تا پایان آن صبر کنید.');
+            abort_unless($this->canRemove($c,$hasInvites),422,$first?'ابتدا رویداد را متوقف کنید.':'رویداد دعوت فعال دارد. ابتدا رویداد را متوقف کنید یا تا پایان آن صبر کنید.');
             if (!$hasInvites) {
                 $q->delete();
                 return;
@@ -244,13 +255,21 @@ final class GrowthController extends Controller
             ->when(!$admin,fn($q)=>$q->where(fn($sub)=>$sub->where(['c.setting_id'=>$bot->id,'c.owner_id'=>$bot->owner_id])
                 ->orWhere(fn($old)=>$old->whereNull('c.setting_id')->whereIn('c.id',$stats->keys()))))
             ->orderByDesc('c.id')->get(['c.*','u.name as seller','u.code','u.role']);
+        $firstIds = $list->filter(fn ($c) => (Campaigns::rules($c)['kind'] ?? '') === 'first_purchase')->pluck('id');
+        $firstStats = $used = [];
+        if ($firstIds->isNotEmpty() && FirstPurchase::ready()) {
+            $orders = FirstPurchase::orders(DB::table('growth_campaigns')->whereIntegerInRaw('id', $firstIds));
+            $firstStats = FirstPurchase::report(clone $orders);
+            $used = $orders->distinct()->pluck('first_campaign_id')->flip()->all();
+        }
         $items=[];
         foreach ($list as $c) {
             $r=Campaigns::rules($c);
             if (isset($r['removed_at'])) continue;
             $contest = FriendContest::isContest($r);
             $wheel=($r['kind']??'')==='wheel';
-            if (!$wheel && !$contest) $r=Campaigns::giftRules($r,$costs);
+            $first=($r['kind']??'')==='first_purchase';
+            if (!$first && !$wheel && !$contest) $r=Campaigns::giftRules($r,$costs);
             $s = ($contest ? $contests : $stats)->get($c->id);
             $own=$c->setting_id==$bot->id && $c->owner_id==$bot->owner_id;
             $direct=(int)$c->role===1;
@@ -275,20 +294,24 @@ final class GrowthController extends Controller
             unset($r['budget'],$r['count']);
             $active=(bool)$c->active && !$review;
             if ($wheel) $report=$wheelStats[$c->id]??[];
+            if ($first) $report=$firstStats[$c->id]??[];
             $played=($report['wheel_spins']??0)>0;
+            $ordered=$first && isset($used[$c->id]);
             $items[]=['id'=>$c->id,'title'=>$c->title,'active'=>$active,'revision'=>$c->revision,
                 'scope'=>$legacy?'archive':($direct?'direct':'partners'),'review'=>$review,
-                'own'=>$own,'legacy'=>$legacy,'can_remove'=>$own && !$outstanding->has($c->id) && $this->canRemove($c,$played || ($s->invites??0)>0),
+                'own'=>$own,'legacy'=>$legacy,'can_remove'=>$own && !$outstanding->has($c->id) && $this->canRemove($c,$ordered || $played || ($s->invites??0)>0),
                 'panel_code'=>$admin && !$direct && !$legacy ? $c->code : null,
                 'seller'=>$legacy?'رویداد مشترک':($direct?'ادمین':(trim((string)$c->seller)?:($c->code?:'نماینده'))),
                 'starts_at'=>$this->date($c->starts),'ends_at'=>$this->date($c->ends),
                 'status'=>$legacy?'بایگانی':(time()>=$c->ends?'پایان یافته':(!$active?'متوقف':(time()<$c->starts?'زمان‌بندی شده':'در حال برگزاری'))),
                 'kind'=>$r['kind'] ?? 'friends', 'mode'=>$r['mode']??'competition', 'criterion'=>$r['criterion']??null, 'ended'=>time()>=$c->ends,
-                'locked'=>$played || $contest && (($s->invites ?? 0)>0 || isset($r['finalized_at'])),
+                'discount_percent'=>$first ? $r['percent'] : null,
+                'locked'=>$ordered || $played || $contest && (($s->invites ?? 0)>0 || isset($r['finalized_at'])),
                 'rules'=>$own?array_diff_key($r, array_flip(['channel','periods'])):[],'stats'=>$report];
         }
         $public=array_intersect_key($costs,array_flip(Campaigns::CONDITIONS));
         return ['items'=>$items,'admin'=>$admin,'preview'=>$preview,'version'=>$costs['version'],'rates'=>$public,
+            'first_catalog'=>app(UserBotOffers::class)->catalog($bot)->values()->all(),
             'wheel_catalog'=>array_values(WheelRules::catalog($bot)), 'join_enabled'=>(bool) FriendContest::channel($bot), 'prices'=>Campaigns::estimates($bot),'ready'=>Campaigns::available($bot)]
             +($admin?['costs'=>$costs]:[]);
     }
@@ -325,9 +348,16 @@ final class GrowthController extends Controller
     public function save(Request $request)
     {
         $contest = $request->input('kind') === 'contest';
-        $schema = ['id'=>'nullable|integer','revision'=>'nullable|integer','kind'=>'required|in:friends,contest,wheel',
+        $schema = ['id'=>'nullable|integer','revision'=>'nullable|integer','kind'=>'required|in:friends,contest,wheel,first_purchase',
             'starts_at'=>'required|date_format:Y-m-d H:i','ends_at'=>'required|date_format:Y-m-d H:i|after:starts_at'];
-        if ($request->input('kind')==='wheel') {
+        if ($request->input('kind')==='first_purchase') {
+            $d = $request->validate($schema + ['percent'=>'required|integer|between:1,99',
+                'tariff_scope'=>'required|in:all,single,selected','plan_keys'=>'present|array|list',
+                'plan_keys.*'=>'required|string|distinct|max:80']);
+            $r = ['kind'=>'first_purchase','percent'=>(int)$d['percent'],'tariff_scope'=>$d['tariff_scope'],
+                'plan_keys'=>$d['tariff_scope']==='all' ? [] : $d['plan_keys']];
+            abort_unless($this->timestamp($d['ends_at']) > time(),422,'زمان پایان رویداد گذشته است');
+        } elseif ($request->input('kind')==='wheel') {
             $d=$request->validate($schema+['slots'=>'required|array|list|min:3|max:12',
                 'slots.*'=>'array','slots.*.type'=>'required|in:traffic,account,empty','slots.*.chance'=>'required|numeric|gt:0|max:100',
                 'slots.*.amount'=>'nullable|integer','slots.*.unit'=>'nullable|in:mb,gb','slots.*.gb'=>'nullable|integer','slots.*.tariff'=>'nullable|integer','slots.*.service'=>'nullable|string']);
@@ -356,11 +386,17 @@ final class GrowthController extends Controller
             $d=$request->validate($schema);
             $r=array_map('intval',array_intersect_key($d,$ranges))+['kind'=>'friends','event_conditions'=>true];
         }
-        $data=['title'=>$d['kind']==='wheel'?WheelRules::TITLE:($contest ? FriendContest::TITLE : 'هدیه به دوستان'),'active'=>false,'rules'=>json_encode($r),'updated_at'=>now(),
+        $data=['title'=>match ($d['kind']) {
+            'first_purchase'=>FirstPurchase::TITLE,'wheel'=>WheelRules::TITLE,
+            'contest'=>FriendContest::TITLE,default=>'هدیه به دوستان',
+        },'active'=>false,'rules'=>json_encode($r),'updated_at'=>now(),
             'starts'=>$this->timestamp($d['starts_at']),'ends'=>$this->timestamp($d['ends_at'])];
         DB::transaction(function()use($request,$d,$data){
             $defaults=Campaigns::costs(true,$request->boolean('preview'));
             $bot=$this->bot($request,true);
+            if ($d['kind']==='first_purchase') {
+                FirstPurchase::validate($bot, json_decode($data['rules'], true));
+            }
             if ($d['kind']==='wheel') {
                 $data['rules']=json_encode(['kind'=>'wheel','slots'=>$this->wheelSlots($bot,$d['slots'])],JSON_THROW_ON_ERROR);
             }
@@ -383,6 +419,8 @@ final class GrowthController extends Controller
                 $data['rules']=json_encode($updated+array_intersect_key($rules,array_flip(Campaigns::CONDITIONS)));
             }
             abort_unless(($rules['kind'] ?? 'friends') === $d['kind'], 422, 'نوع رویداد قابل تغییر نیست');
+            abort_if($d['kind']==='first_purchase' && DB::table('user_bot_orders')->where('first_campaign_id',$id)->exists(),
+                422,'پس از ثبت اولین سفارش امکان تغییر شرایط رویداد وجود ندارد');
             abort_if($d['kind']==='wheel' && DB::table(WheelRules::TABLE)->where('campaign_id',$id)->exists(),
                 422,'پس از اولین چرخش امکان تغییر جوایز وجود ندارد');
             if (FriendContest::isContest($rules)) {
@@ -426,7 +464,12 @@ final class GrowthController extends Controller
                 abort_unless($costs['version']==$d['version'],409,'شرایط رویداد تغییر کرده است، صفحه را تازه کنید');
                 $wheel=($rules['kind']??'')==='wheel';
                 abort_unless(!$bot->exists || ($wheel ? $bot->is_enabled : Campaigns::available($bot)),422,$wheel?'ابتدا ربات را فعال کنید':'ربات باید فعال باشد و امکان فروش به کاربر جدید داشته باشد.');
-                if ($wheel) {
+                if (($rules['kind']??'')==='first_purchase') {
+                    FirstPurchase::validate($bot, $rules);
+                    abort_if(Campaigns::owned($bot)->where('id','!=',$id)->where('active',true)->where('rules->kind','first_purchase')
+                        ->where('starts','<',$c->ends)->where('ends','>',$c->starts)->exists(),
+                        422,'در این بازه تخفیف اولین خرید دیگری برای این ربات فعال است');
+                } elseif ($wheel) {
                     abort_if(Campaigns::owned($bot)->where('id','!=',$id)->where('active',true)->where('rules->kind','wheel')
                         ->where('starts','<',$c->ends)->where('ends','>',$c->starts)->exists(),
                         422,'برای این ربات در بازه انتخابی گردونه دیگری فعال است');

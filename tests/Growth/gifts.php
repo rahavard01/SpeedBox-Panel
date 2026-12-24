@@ -129,6 +129,7 @@ $telegram=new class('test') extends App\Services\UserBot\UserBotTelegram {
     public function answerCallbackQuery(string $callbackQueryId,string $text='',bool $showAlert=false): void {}
 };
 require __DIR__.'/wheel.php';
+require __DIR__.'/first_purchase.php';
 $handler=new App\Services\Growth\GiftBot;
 $backTo=function($action)use($telegram){
     $rows=$telegram->out[1]['inline_keyboard'];

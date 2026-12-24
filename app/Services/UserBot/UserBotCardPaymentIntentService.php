@@ -139,9 +139,12 @@ class UserBotCardPaymentIntentService
                 ]);
 
             $existing = UserBotOrder::query()->where('setting_id', $setting->id)->where('session_id', $session->id)
-                ->where('status', 'card_waiting_payment')->whereNotNull('offer_id')
+                ->where('status', 'card_waiting_payment')
+                ->where(fn ($q) => $q->whereNotNull('offer_id')
+                    ->when(isset($stateData['offer_quote']['first_campaign_id']), fn ($q) => $q->orWhereNotNull('first_campaign_id')))
                 ->where('card_sms_expires_at', '>', now())->latest('id')->first();
-            if ($existing && $existing->offer_id === ($stateData['offer_quote']['id'] ?? null)
+            if ($existing && $existing->first_campaign_id === ($stateData['offer_quote']['first_campaign_id'] ?? null)
+                && $existing->offer_id === ($stateData['offer_quote']['id'] ?? null)
                 && $existing->plan_key === ($selected['plan_key'] ?? null) && $existing->order_type === $orderType
                 && $existing->account_email === (in_array($orderType,['buy_account','store'],true) ? null : $session->account_email)
                 && (string) $existing->requested_email === strtolower($stateData['requested_email'] ?? '')

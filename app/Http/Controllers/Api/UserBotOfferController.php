@@ -3,9 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\{UserBotOffer, UserBotPlan, UserBotSetting};
-use App\Services\UserBot\{UserBotOffers, UserBotPlanGroups};
-use App\Services\SubscriptionServiceType;
+use App\Models\{UserBotOffer, UserBotSetting};
+use App\Services\UserBot\UserBotOffers;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,30 +28,8 @@ final class UserBotOfferController extends Controller
     {
         $setting = $this->requireCampaignAccess($request);
 
-        $plans = $pricing->plans($setting);
-        $services = [];
-        $keys = $plans->map(fn ($plan) => UserBotPlan::normalizedKey($plan->plan_key))->unique();
-        foreach (DB::table('panel_plan as pp')
-            ->join('panel_tariff_groups as g', 'g.id', '=', 'pp.tariff_group_id')
-            ->join('v2_plan as p', 'p.id', '=', 'pp.v2_plan_id')
-            ->where('pp.enable', 1)->where('g.enable', 1)->whereIn('pp.plan_key', $keys)
-            ->get(['g.id', 'g.group_type', 'g.is_default', 'pp.plan_key', 'p.service_type']) as $row) {
-            $label = SubscriptionServiceType::label(SubscriptionServiceType::of($row));
-            $services[$row->id.'_'.$row->plan_key] = $label;
-            if ($row->is_default && $row->group_type === ($row->plan_key === 'volume_gig' ? 'volume' : 'time')) {
-                $services[$row->plan_key] = $label;
-            }
-        }
-
         return response()->json([
-            'plans' => $plans->map(fn (UserBotPlan $plan) => [
-                'key' => $plan->plan_key,
-                'service' => $services[$plan->plan_key] ?? null,
-                'title' => $plan->title,
-                'group' => UserBotPlanGroups::displayName($plan->group_name ?? ''),
-                'price' => $plan->price,
-                'per_gb' => str_ends_with($plan->plan_key, 'volume_gig'),
-            ]),
+            'plans' => $pricing->catalog($setting),
             'offers' => UserBotOffer::query()->listed()->where('setting_id', $setting->id)->latest('id')->get()
                 ->map(fn (UserBotOffer $offer) => $this->serialize($offer, $pricing)),
         ]);
