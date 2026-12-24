@@ -749,7 +749,7 @@ class UserBotOrderDeliveryService
             $plan, $order->order_type === 'buy_traffic' ? (int) $order->traffic_gb : null,
             (int) ($order->card_sms_paid_at ? ($order->card_sms_payable_amount ?: $order->amount) : $order->amount),
             $order->receipt_submitted_at ?: $order->card_sms_paid_at ?: $order->approved_at ?: $order->created_at ?: now(),
-            $payload['offer_title'] ?? null);
+            $payload);
     }
 
     private function formatUsername(

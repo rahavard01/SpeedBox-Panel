@@ -326,7 +326,7 @@ final class UserBotFinanceReport
             $this->row($order->order_type==='store'?'🛍 محصول':'🧩 طرح', Str::limit($plan ?: ($order->plan_key ?: '—'), 96)),
             BotAccountMessages::serviceRow($serviceName),
             $this->row('💰 مبلغ سفارش', BotAccountMessages::money($order->amount)),
-            ...(isset($payload['offer_title']) && $payload['offer_title'] !== '' ? [$this->row('🏷 جشنواره', $payload['offer_title'])] : []),
+            ...(($line = BotOrderMessages::discountLine($payload)) !== '' ? [$line] : []),
             $this->row('💳 روش پرداخت', $method),
             $this->row('👤 کاربر تلگرام', $telegram !== '' ? '@'.Str::limit($telegram, 64)
                 : ($telegramId ? 'شناسه '.JalaliDateFormatter::persianDigits((string) $telegramId) : '—')),

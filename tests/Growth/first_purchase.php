@@ -55,7 +55,12 @@ use Illuminate\Http\Request;
         check(!FirstPurchase::applies($draft['rules'],'other'),'plan allowlist is enforced');
         $offer=['setting_id'=>1,'mode'=>'active','kind'=>'percent','scope'=>'all','capacity'=>10,'starts_at'=>now()->subDay(),'ends_at'=>now()->addDay()];
         DB::table('user_bot_offers')->insert(['percent'=>10]+$offer);
+        foreach ([10,20] as $pct) {
+            DB::table('user_bot_offers')->insert(['percent'=>$pct,'code'=>'SAVE'.$pct]+$offer);
+            check(!$quote($f)['has_code'],'skip code prompt when code cannot improve first purchase '.$pct);
+        }
         DB::table('user_bot_offers')->insert(['percent'=>30,'code'=>'SAVE30']+$offer);
+        check($quote($f)['has_code'],'show code prompt when a stronger code is available');
         $best=$quote($f,'buy_account','SAVE30');
         check($best['uses_code'] && $best['amount']===105000 && !isset($best['first_campaign_id']),'stronger code wins without stacking');
         $q=$quote($f);
@@ -64,6 +69,7 @@ use Illuminate\Http\Request;
         $confirm=fn()=>$prices->confirm($b,$f,$data);
         $confirmed=$confirm();
         check(!isset($confirmed['offer_id']) && $confirmed['payload']['first_purchase']['discount']===30000,'snapshot and referral eligibility');
+        check(\App\Services\UserBot\BotOrderMessages::discountLine($confirmed['payload'])==='🎁 تخفیف اولین خرید: <b>۲۰٪</b>','first purchase receipt uses original percentage');
         $pending=DB::table('user_bot_orders')->insertGetId(['session_id'=>$f->id,'status'=>'card_waiting_payment','offer_receipt_deadline'=>now()->addMinutes(30),
             'amount'=>120000,'payment_confirmed_at'=>null,'payload'=>json_encode($confirmed['payload'])]+$confirmed+$purchase);
         try {

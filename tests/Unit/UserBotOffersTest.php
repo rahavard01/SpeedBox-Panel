@@ -140,8 +140,9 @@ final class UserBotOffersTest extends TestCase
             && (int) $request['message_id'] === 123 && (string) $request['chat_id'] === (string) $first->telegram_chat_id);
         self::assertSame('pending', $order->fresh()->status);
         $receipt = app(UserBotOrderDeliveryService::class)->managerReceiptCaption($order->fresh(), $first);
-        self::assertStringContainsString('مبلغ سفارش: <b>۸۰۰ تومان</b>'. "\n".'🏷 جشنواره: <b>جشنوارهٔ فروش ویژه</b>', $receipt);
+        self::assertStringContainsString('مبلغ سفارش: <b>۸۰۰ تومان</b>'. "\n".'🏷 جشنوارهٔ فروش ویژه: <b>۲۰٪</b>', $receipt);
         self::assertSame('جشنوارهٔ فروش ویژه', $order->fresh()->payload['offer_title']);
+        self::assertSame(20, $order->fresh()->payload['offer_percent']);
         $this->travel(5)->minutes();
         self::assertSame(0, $pricing->statistics($offer)['remaining']);
         $order->update(['status' => 'rejected']);
@@ -373,6 +374,9 @@ final class UserBotOffersTest extends TestCase
         self::assertSame($offer->title, $order->payload['offer_title']);
         self::assertSame(800, $order->amount);
         self::assertSame('8.000000', $order->crypto_base_amount);
+        $verifier = app(\App\Services\UserBotCryptoOrderVerifier::class);
+        $summary = (new \ReflectionMethod($verifier, 'ownerCryptoOrderSummary'))->invoke($verifier, $order);
+        self::assertStringContainsString('🏷 جشنوارهٔ فروش ویژه: <b>۲۰٪</b>', $summary);
         self::assertSame(0, $pricing->statistics($offer)['remaining']);
         $order->update(['status' => 'done', 'payment_confirmed_at' => now()]);
         self::assertSame(['sold' => 1, 'pending' => 0, 'remaining' => 0], $pricing->statistics($offer));
@@ -383,6 +387,9 @@ final class UserBotOffersTest extends TestCase
         $setting = $this->bot();
         $buyer = $this->buyer($setting, 10);
         $automatic = $this->offer($setting);
+        $prices = app(UserBotOffers::class);
+        $discounted = $prices->keyboardPlans($setting, $buyer, collect([['plan_key' => '1m', 'price' => 1000]]));
+        self::assertStringContainsString('«۲۰٪ تخفیف»', UserBotKeyboard::plans($discounted)['keyboard'][0][0]);
         $coded = $this->offer($setting, ['title' => 'جشنواره‌ی: روز مادر', 'code' => 'SAVE30', 'percent' => 30]);
         $plan = ['plan_key' => '1m', 'title' => 'یک ماه', 'price' => 1000, 'has_offer' => true];
         $buyer->update(['state' => 'renew_select_plan', 'state_data' => ['plans' => [$plan]]]);
@@ -390,22 +397,24 @@ final class UserBotOffersTest extends TestCase
         self::assertStringContainsString('۱٬۰۰۰ تومان «جشنواره»', $tariff);
         $this->message($setting, $buyer, $tariff);
         self::assertSame($automatic->id, $buyer->fresh()->state_data['offer_quote']['id']);
-        $this->message($setting, $buyer, '🏷 وارد کردن کد تخفیف');
-        Http::assertSent(fn ($request) => isset($request['text']) && str_contains($request['text'], 'کد تخفیف را ارسال کنید')
+        self::assertSame('buy_waiting_offer_code', $buyer->fresh()->state);
+        Http::assertSent(fn ($request) => isset($request['text']) && str_contains($request['text'], 'کد تخفیف را وارد کنید')
             && array_merge(...$request['reply_markup']['keyboard']) === ['کد تخفیف ندارم', '⬅️ بازگشت']);
         $this->message($setting, $buyer, 'کد تخفیف ندارم');
         self::assertSame('buy_select_payment_method', $buyer->fresh()->state);
         self::assertSame('1m', $buyer->fresh()->state_data['selected_plan']['plan_key']);
         self::assertSame(800, $buyer->fresh()->state_data['amount']);
 
-        $this->message($setting, $buyer, '🏷 وارد کردن کد تخفیف');
+        $buyer->refresh()->update(['state' => 'renew_select_plan', 'state_data' => ['plans' => [$plan]]]);
+        $this->message($setting, $buyer, $tariff);
+        self::assertSame('buy_waiting_offer_code', $buyer->fresh()->state);
         $this->message($setting, $buyer, 'SAVE30');
         Http::assertSent(fn ($request) => isset($request['text']) && str_contains($request['text'], 'کد تخفیف اعمال شد.')
             && str_contains($request['text'], '🏷 <b>جشنواره‌ی: روز مادر</b>')
-            && str_contains($request['text'], 'قیمت جشنواره: <b>۷۰۰ تومان</b>') && isset($request['reply_markup']['keyboard']));
+            && str_contains($request['text'], 'مبلغ قابل پرداخت: <b>۷۰۰ تومان</b>') && isset($request['reply_markup']['keyboard']));
         self::assertSame(700, $buyer->fresh()->state_data['amount']);
-        $this->message($setting, $buyer, '🏷 وارد کردن کد تخفیف');
-        $this->message($setting, $buyer, '⬅️ بازگشت');
+        self::assertSame('buy_select_payment_method', $buyer->fresh()->state);
+        self::assertSame('1m', $buyer->fresh()->state_data['selected_plan']['plan_key']);
         self::assertSame(700, $buyer->fresh()->state_data['amount']);
         $this->message($setting, $buyer, '💳 کارت به کارت');
         $order = UserBotOrder::firstOrFail();

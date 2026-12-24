@@ -182,6 +182,7 @@ class BillingController extends Controller
             return [
                 'id'                => $r->id,
                 'created_at'        => $r->created_at,
+                'discount_label' => $meta['bot_discount_label'] ?? null,
                 'campaign_label' => \App\Services\Growth\Gifts::label((string)$r->type,$meta),
                 'type'              => $r->type ?? '-',
                 'amount'            => $signed,                          // با علامت
@@ -373,6 +374,7 @@ class BillingController extends Controller
             return [
                 'id'                => $r->id,
                 'created_at'        => $r->created_at,
+                'discount_label' => $meta['bot_discount_label'] ?? null,
                 'campaign_label' => \App\Services\Growth\Gifts::label((string)$r->type,$meta),
                 'type'              => $r->type ?? '-',
                 'amount'            => $signed,

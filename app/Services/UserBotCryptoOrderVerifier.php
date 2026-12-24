@@ -6,6 +6,7 @@ use App\Models\PanelCryptoTopup;
 use App\Models\UserBotOrder;
 use App\Models\UserBotSession;
 use App\Models\UserBotSetting;
+use App\Services\UserBot\BotOrderMessages;
 use App\Services\UserBot\UserBotKeyboard;
 use App\Services\UserBot\UserBotOrderProcessor;
 use App\Services\UserBot\UserBotTelegram;
@@ -626,6 +627,7 @@ class UserBotCryptoOrderVerifier
             ? '@' . e($session->telegram_username)
             : '-';
 
+        $discount = BotOrderMessages::discountLine($payload);
         return "🔢 شماره سفارش: <b>{$orderNo}</b>\n"
             . "👤 کاربر تلگرام: <b>{$telegramUser}</b>\n"
             . ($order->order_type==='store' ? '' : "👤 نام کاربری اکانت: <code>" . e($this->formatUsername($order->requested_email ?: $order->account_email) ?: 'خودکار') . "</code>\n")
@@ -633,6 +635,7 @@ class UserBotCryptoOrderVerifier
             . ($order->order_type==='store' ? "🛍 محصول: <b>" : "🧩 طرح: <b>") . e($order->order_type==='store' ? $selected['title'] : $this->planFullTitle(is_array($selected) ? $selected : [])) . "</b>\n"
             . ($order->traffic_gb ? "📊 ترافیک: <b>{$order->traffic_gb} گیگ</b>\n" : "")
             . "💰 مبلغ سفارش: <b>" . number_format((int) $order->amount) . " تومان</b>\n"
+            . ($discount !== '' ? $discount."\n" : '')
             . "💲 ارز: <code>{$order->crypto_asset}</code>\n"
             . "🌐 شبکه: <code>{$order->crypto_network}</code>\n"
             . "💵 مبلغ پرداختی: <code>" . number_format((float) $order->crypto_amount, 6, '.', '') . "</code>\n"

@@ -77,9 +77,17 @@ final class BotOrderMessages
         ]);
     }
 
+    public static function discountLine(array $payload): string
+    {
+        $discount = UserBotOffers::discount($payload);
+        if (!$discount) return '';
+        if (!$discount['percent']) return '🏷 جشنواره: <b>'.e($payload['offer_title']).'</b>';
+        return ($discount['first'] ? '🎁 ' : '🏷 ').e($discount['title']).': <b>'.$discount['percent'].'</b>';
+    }
+
     public static function managerReceipt(
         string $heading, string $number, ?string $telegram, string $type, array $selection, string $username,
-        string $plan, ?int $traffic, int $amount, mixed $time, ?string $offerTitle = null,
+        string $plan, ?int $traffic, int $amount, mixed $time, array $payload = [],
     ): string {
         return BotAccountMessages::lines([
             "🧾 <b>".e($heading)."</b>\n",
@@ -92,7 +100,7 @@ final class BotOrderMessages
             $traffic ? '📊 ترافیک: <b>'.BotAccountMessages::display((string) $traffic).' گیگابایت</b>'
                 : ($selection['limit'] !== '' ? '🔒 محدودیت اتصال: <b>'.$selection['limit'].'</b>' : ''),
             '💰 مبلغ سفارش: <b>'.BotAccountMessages::money($amount).'</b>',
-            $offerTitle !== null && $offerTitle !== '' ? '🏷 جشنواره: <b>'.e($offerTitle).'</b>' : '',
+            self::discountLine($payload),
             '🕒 زمان: <b>'.BotAccountMessages::date($time).'</b>',
         ]);
     }

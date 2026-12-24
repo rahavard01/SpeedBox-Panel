@@ -11,6 +11,25 @@ use Illuminate\Support\Facades\DB;
 
 final class UserBotOffers
 {
+    public static function festivalTitle(string $title): string
+    {
+        return preg_match('/^جشنواره(?:\s|ٔ|‌|$)/u', $title) ? $title : 'جشنوارهٔ '.$title;
+    }
+
+    public static function discount(array $payload): ?array
+    {
+        $first = isset($payload['first_purchase']['percent']);
+        $title = $first ? FirstPurchase::TITLE : trim((string) ($payload['offer_title'] ?? ''));
+        if ($title === '') return null;
+
+        $percent = (int) ($first ? $payload['first_purchase']['percent'] : ($payload['offer_percent'] ?? 0));
+        return [
+            'first' => $first,
+            'title' => $first ? $title : self::festivalTitle($title),
+            'percent' => $percent > 0 ? \App\Support\JalaliDateFormatter::persianDigits((string) $percent).'٪' : '',
+        ];
+    }
+
     public function plans(UserBotSetting $setting): Collection
     {
         return UserBotPlan::orderedForSetting($setting->id)->filter(
@@ -106,8 +125,7 @@ final class UserBotOffers
         $first = $session->state === 'buy_select_group' ? FirstPurchase::eligible($setting, $session) : null;
         return $plans->map(function (array $plan) use ($setting, $session, $first) {
             $quote = $this->price($setting, $session, $plan['plan_key'], 1, null, $first);
-            if (isset($quote['first_campaign_id'])) return $plan + ['first_percent' => $quote['percent']];
-            return $plan + ['has_offer' => !empty($quote['id'])];
+            return $plan + ['discount_percent' => $quote['percent'] ?? null, 'has_offer' => !empty($quote['id'])];
         })->all();
     }
 
@@ -126,6 +144,7 @@ final class UserBotOffers
         $offers = UserBotOffer::query()->listed()->where('setting_id', $setting->id)->where('mode', 'active')
             ->where('starts_at', '<=', now())->where('ends_at', '>', now())->orderBy('id')->get();
 
+        $bestCodeAmount = $base;
         foreach ($offers as $offer) {
             $matchesCode = $code !== null && $offer->code === $code;
             if ($matchesCode) {
@@ -153,7 +172,7 @@ final class UserBotOffers
                 continue;
             }
             if ($offer->code !== null) {
-                $quote['has_code'] = true;
+                $bestCodeAmount = min($bestCodeAmount, $amount);
                 if (!$matchesCode) {
                     continue;
                 }
@@ -165,7 +184,7 @@ final class UserBotOffers
             if ($amount < $quote['amount']
                 || ($amount === $quote['amount'] && $offer->code === null && !empty($quote['uses_code']))) {
                 $quote = array_replace($quote, ['amount' => $amount, 'id' => $offer->id, 'title' => $offer->title,
-                    'remaining' => $remaining, 'uses_code' => $offer->code !== null]);
+                    'percent' => (int) $offer->percent, 'remaining' => $remaining, 'uses_code' => $offer->code !== null]);
             }
         }
         if ($quote['code_error'] === 'invalid' && UserBotOffer::query()->listed()
@@ -180,6 +199,7 @@ final class UserBotOffers
                     'percent' => $first['percent']]);
             }
         }
+        $quote['has_code'] = $bestCodeAmount < $quote['amount'];
         return $quote;
     }
 
@@ -213,6 +233,8 @@ final class UserBotOffers
             return ['payload' => $payload];
         }
 
-        return ['offer_id' => $quote['id'], 'payload' => $payload + ['offer_title' => $quote['title']]];
+        return ['offer_id' => $quote['id'], 'payload' => $payload + [
+            'offer_title' => $quote['title'], 'offer_percent' => $quote['percent'],
+        ]];
     }
 }

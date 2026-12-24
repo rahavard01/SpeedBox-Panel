@@ -2717,13 +2717,7 @@ class UserBotWebhookController extends Controller
     {
         $previous = $session->state_data ?? [];
         $data = $this->withOfferQuote($setting, $session, $previous, $previous['offer_code'] ?? null);
-        $notice = match (true) {
-            !empty($previous['offer_quote']['first_campaign_id']) && empty($data['offer_quote']['first_campaign_id'])
-                => '⚠️ تخفیف اولین خرید دیگر برای این سفارش قابل استفاده نیست',
-            !empty($previous['offer_quote']['id']) && empty($data['offer_quote']['id']) => '⚠️ این جشنواره دیگر قابل استفاده نیست.',
-            (int) ($previous['amount'] ?? 0) !== (int) $data['amount'] => '⚠️ مبلغ پرداخت به‌روز شد.',
-            default => '',
-        };
+        $notice = (int) ($previous['amount'] ?? 0) !== (int) $data['amount'] ? '⚠️ مبلغ پرداخت به‌روز شد' : '';
         $session->update(['state' => 'buy_select_payment_method', 'state_data' => $data]);
         $this->sendPaymentMethodSelection($bot, $setting, $session, $chatId, $notice);
     }
@@ -2804,17 +2798,14 @@ class UserBotWebhookController extends Controller
         } elseif (($data['order_type'] ?? '') !== 'buy_account' && $session->account_email && !empty($session->account_snapshot)) {
             $message .= BotAccountMessages::userRow((object) $session->account_snapshot)."\n\n";
         }
-        if (isset($quote['first_campaign_id'])) {
-            $percent = \App\Support\JalaliDateFormatter::persianDigits((string)$quote['percent']);
-            $message .= "🎁 <b>تخفیف اولین خرید</b>\n"
+        if (isset($quote['first_campaign_id']) || !empty($quote['id'])) {
+            $first = isset($quote['first_campaign_id']);
+            $title = $first ? $quote['title'] : UserBotOffers::festivalTitle($quote['title']);
+            $percent = isset($quote['percent']) ? ' ('.\App\Support\JalaliDateFormatter::persianDigits((string) $quote['percent']).'٪)' : '';
+            $message .= ($first ? '🎁 ' : '🏷 ').'<b>'.e($title)."</b>\n"
                 .'قیمت عادی: '.BotAccountMessages::money($quote['base'])."\n"
-                ."تخفیف ({$percent}٪): ".BotAccountMessages::money($quote['base'] - $quote['amount'])."\n"
+                ."تخفیف{$percent}: ".BotAccountMessages::money($quote['base'] - $quote['amount'])."\n"
                 .'مبلغ قابل پرداخت: <b>'.BotAccountMessages::money($quote['amount'])."</b>\n\n";
-        } elseif (!empty($quote['id'])) {
-            $title = preg_match('/^جشنواره(?:\s|ٔ|‌|$)/u', $quote['title']) ? $quote['title'] : 'جشنوارهٔ '.$quote['title'];
-            $message .= '🏷 <b>'.e($title)."</b>\n"
-                .'قیمت عادی: '.BotAccountMessages::money($quote['base'])."\n"
-                .'قیمت جشنواره: <b>'.BotAccountMessages::money($quote['amount'])."</b>\n\n";
         } elseif ($quote) {
             $message .= 'مبلغ قابل پرداخت: <b>'.BotAccountMessages::money($quote['amount'])."</b>\n\n";
         }

@@ -30,6 +30,13 @@ final class UserBotAccountsTest extends ReservationTestCase
             '2026_10_10_000004_add_user_bot_traffic_warning_tracking',
             '2026_12_12_000001_add_payment_confirmation_to_user_bot_orders',
             '2026_12_13_000001_create_user_bot_offers',
+            '2026_12_20_000001_digital_store',
+            '2026_12_20_000002_store_bot_orders',
+            '2026_12_20_000003_flat_store_products',
+            '2026_12_21_000001_store_support_delivery',
+            '2026_12_21_000002_store_reseller_supply',
+            '2026_12_22_000001_store_exchange_pricing',
+            '2026_12_22_000002_store_sale_access',
         ];
         app('migrator')->run(array_map(fn ($file) => database_path("migrations/$file.php"), $files));
         Schema::table('panel_users', fn ($t) => $t->boolean('partner_code_locked')->default(false));
@@ -256,6 +263,42 @@ final class UserBotAccountsTest extends ReservationTestCase
         self::assertSame('sina-12@rep.com', DB::table('v2_user')->find(UserBotAccount::first()->user_id)->email);
         self::assertTrue($s->fresh()->is_logged_in);
         self::assertFalse(N::held($order->requested_email));
+    }
+
+    public function test_first_purchase_discount_is_recorded_once_on_the_wallet_transaction(): void
+    {
+        $this->migrateLinks();
+        $plan = ['plan_key' => '1m', 'title' => 'یک ماه', 'price' => 1000];
+        $this->send(10, '/start')->update(['state' => 'buy_select_plan', 'state_data' => ['plans' => [$plan]]]);
+        $this->send(10, UserBotKeyboard::plans([$plan])['keyboard'][0][0], 'buyer', '💳 کارت به کارت', '');
+        $order = UserBotOrder::sole();
+        $order->update(['amount' => 800, 'payload' => array_merge($order->payload, [
+            'first_purchase' => ['percent' => 20, 'discount' => 200],
+        ])]);
+        $processor = app(UserBotOrderProcessor::class);
+        self::assertTrue($processor->approve($order)['ok']);
+        self::assertTrue($processor->approve($order)['ok']);
+        $transaction = DB::table('panel_transactions')->sole();
+        self::assertSame($transaction->id, $order->fresh()->payload['transaction_id']);
+        self::assertSame(1000, (int) $transaction->amount);
+        self::assertSame('تخفیف اولین خرید (۲۰٪)', json_decode($transaction->meta, true)['bot_discount_label']);
+    }
+
+    public function test_reserved_renewal_retains_the_festival_on_its_wallet_transaction(): void
+    {
+        $this->migrateLinks();
+        $session = $this->send(10, '🔐 ورود', $this->link(1), A::RENEW);
+        $plans = $session->state_data['plans'];
+        $session->update(['state' => 'renew_select_plan', 'state_data' => ['plans' => $plans]]);
+        $this->send(10, UserBotKeyboard::plans($plans)['keyboard'][0][0], '💳 کارت به کارت', '');
+        $order = UserBotOrder::sole();
+        $order->update(['amount' => 650, 'payload' => array_merge($order->payload, [
+            'offer_title' => 'فروش ویژه', 'offer_percent' => 35,
+        ])]);
+        self::assertTrue(app(UserBotOrderProcessor::class)->approve($order)['ok']);
+        $transaction = DB::table('panel_transactions')->sole();
+        self::assertSame($transaction->id, DB::table('speedbox_subscription_reservations')->value('transaction_id'));
+        self::assertSame('جشنوارهٔ فروش ویژه (۳۵٪)', json_decode($transaction->meta, true)['bot_discount_label']);
     }
 
     private function createPartnerSessions(): void

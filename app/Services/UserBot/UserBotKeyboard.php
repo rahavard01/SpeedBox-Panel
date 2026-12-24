@@ -114,8 +114,9 @@ class UserBotKeyboard
         $limit = $showLimit && array_key_exists('connection_limit', $plan)
             ? ' / '.TariffConnectionPolicy::label($plan['connection_limit']) : '';
         $regular = '📅 '.$duration.$limit.' - '.$unit.$price.' تومان';
-        if (!empty($plan['first_percent'])) {
-            return $regular.' «'.\App\Support\JalaliDateFormatter::persianDigits((string)$plan['first_percent']).'٪ تخفیف»';
+        $percent = $plan['discount_percent'] ?? $plan['first_percent'] ?? null;
+        if ($percent) {
+            return $regular.' «'.\App\Support\JalaliDateFormatter::persianDigits((string) $percent).'٪ تخفیف»';
         }
         return $regular.(!empty($plan['has_offer']) || !empty($plan['offer_price']) ? ' «جشنواره»' : '');
     }

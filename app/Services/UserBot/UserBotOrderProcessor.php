@@ -23,9 +23,25 @@ class UserBotOrderProcessor
                 'renew_account' => $this->approveRenewAccount($order),
                 default => $this->approveBuyAccount($order),
             };
-            if (!empty($result['ok'])) $order->update(['payload' => array_merge($order->payload ?: [], ['subscription_result' => $result])]);
+            if (!empty($result['ok'])) {
+                $this->recordDiscount($order);
+                $order->update(['payload' => array_merge($order->payload ?: [], ['subscription_result' => $result])]);
+            }
             return $result;
         }, 3);
+    }
+
+    private function recordDiscount(UserBotOrder $order): void
+    {
+        $id = $order->payload['transaction_id'] ?? null;
+        if (!$id || !in_array($order->order_type, ['buy_account', 'renew_account'], true)) return;
+        $discount = UserBotOffers::discount($order->payload);
+        if (!$discount) return;
+
+        $transaction = DB::table('panel_transactions')->where('id', $id);
+        $meta = json_decode($transaction->lockForUpdate()->value('meta') ?? '{}', true, 512, JSON_THROW_ON_ERROR);
+        $meta['bot_discount_label'] = $discount['title'].($discount['percent'] ? ' ('.$discount['percent'].')' : '');
+        $transaction->update(['meta' => json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
     }
 
     private function approveBuyAccount(UserBotOrder $order): array
